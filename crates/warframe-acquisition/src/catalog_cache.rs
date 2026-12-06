@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::{CatalogIndex, RelicRewardIndex};
+use crate::{AcquisitionGuides, CatalogIndex, RelicRewardIndex};
 
 pub const RELIC_CATALOG_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 /// Version of the stored relic generation's format. A generation stamped with any other version
@@ -218,6 +218,26 @@ impl CatalogCache {
     }
 
     pub fn load_cached(&self) -> Result<CatalogLoad, CatalogCacheError> {
+        let (catalog_bytes, fetched_unix) = self.read_generation()?;
+        let index = CatalogIndex::from_wfcd_json(&catalog_bytes)
+            .map_err(|_| CatalogCacheError::Unavailable)?;
+        Ok(CatalogLoad {
+            index,
+            source: CatalogLoadSource::StaleCache,
+            fetched_unix,
+        })
+    }
+
+    /// How to get each masterable item, from the stored generation. Read on demand rather than
+    /// with every inventory refresh: the guides are only wanted when the player asks.
+    pub fn load_guides(&self) -> Result<AcquisitionGuides, CatalogCacheError> {
+        let (catalog_bytes, _) = self.read_generation()?;
+        AcquisitionGuides::from_wfcd_json(&catalog_bytes)
+            .map_err(|_| CatalogCacheError::Unavailable)
+    }
+
+    /// The stored catalog, once its content hash has been checked, and when it was fetched.
+    fn read_generation(&self) -> Result<(Vec<u8>, u64), CatalogCacheError> {
         let bytes = fs::read(self.directory.join("catalog-generation.json"))
             .map_err(|_| CatalogCacheError::Unavailable)?;
         let generation: Generation =
@@ -230,13 +250,7 @@ impl CatalogCache {
         }
         let catalog_bytes =
             serde_json::to_vec(&generation.catalog).map_err(|_| CatalogCacheError::Unavailable)?;
-        let index = CatalogIndex::from_wfcd_json(&catalog_bytes)
-            .map_err(|_| CatalogCacheError::Unavailable)?;
-        Ok(CatalogLoad {
-            index,
-            source: CatalogLoadSource::StaleCache,
-            fetched_unix: generation.fetched_unix,
-        })
+        Ok((catalog_bytes, generation.fetched_unix))
     }
 }
 

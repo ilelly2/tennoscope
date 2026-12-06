@@ -146,3 +146,36 @@ export const getVersionInfo = () => invoke<VersionInfo>('get_version_info')
 export const updateCheck = (feed: string) => invoke<CheckResult>('update_check', { feed })
 export const updateDownloadAndInstall = (feed: string, expectedVersion: string) =>
   invoke<UpdateSummary>('update_download_and_install', { feed, expectedVersion })
+
+/** How to get one masterable item, from the item catalog. See `warframe_acquisition::guide`. */
+export interface AcquisitionGuide {
+  path: string
+  name: string
+  about: string | null
+  mastery_rank: number
+  blueprint_credits: number | null
+  platinum: number | null
+  build: GuideBuild | null
+  drops: GuideDrops
+  components: GuidePart[]
+  vaulted: boolean
+  wiki_url: string | null
+}
+export interface GuideBuild { credits: number; seconds: number; quantity: number }
+export type GuidePartKind = 'blueprint' | 'part' | 'resource' | 'ingredient'
+export interface GuidePart {
+  path: string
+  name: string
+  count: number
+  kind: GuidePartKind
+  source: string | null
+  drops: GuideDrops
+  relics: boolean
+  recipe: GuideRecipeLine[]
+  build: GuideBuild | null
+}
+export interface GuideRecipeLine { path: string; name: string; count: number; source: string | null }
+export interface GuideDrops { top: GuideDrop[]; total: number }
+/** `chance` is a percent; null where the table gives no usable number (relics, some enemies). */
+export interface GuideDrop { location: string; chance: number | null; rarity: string | null }
+export const getAcquisitionGuide = (id: string) => invoke<AcquisitionGuide | null>('get_acquisition_guide', { id })

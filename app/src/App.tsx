@@ -50,6 +50,8 @@ import { reportBlockVisible } from './reportable'
 import { hotkeyFromKey } from './hotkey'
 import { AccessSelector } from './AccessSelector'
 import { accessMode } from './access'
+import { GuideHoverCard, GuidePage } from './AcquisitionGuide'
+import { heldCounts } from './guide'
 
 type Page = 'collection' | 'mastery' | 'rewards' | 'orders' | 'diagnostics' | 'settings' | 'about'
 type Ownership = 'all' | 'owned' | 'mastered' | 'missing' | 'tradeable'
@@ -853,6 +855,18 @@ function MasteryPage({ view, onSell, onUpdate, ordersBusy }: { view: AppView; on
   const lastResult = Math.min(currentPage * COLLECTION_PAGE_SIZE, filtered.length)
   useEffect(() => setPage(1), [search, category, sort])
   useEffect(() => setPage(value => clampPage(value, filtered.length)), [filtered.length])
+  const [guideFor, setGuideFor] = useState<{ id: string; name: string } | null>(null)
+  const held = useMemo(() => heldCounts(view.collection.items), [view.collection.items])
+
+  if (guideFor) {
+    return <GuidePage
+      id={guideFor.id}
+      name={guideFor.name}
+      held={held}
+      onBack={() => setGuideFor(null)}
+      onOpen={(id, name) => setGuideFor({ id, name })}
+    />
+  }
 
   return <section className="page" aria-labelledby="mastery-title">
     <div className="mark-head">
@@ -919,7 +933,7 @@ function MasteryPage({ view, onSell, onUpdate, ordersBusy }: { view: AppView; on
 
           {filtered.length
             ? <>
-              <ul className="collection-grid" aria-label="Mastery items">{visibleItems.map(item => <li key={item.id}><CollectionEntry item={item} ownershipVerified showDucats={false} listedOrder={null} sellable={false} onSell={onSell} onUpdate={onUpdate} busy={ordersBusy}/></li>)}</ul>
+              <ul className="collection-grid" aria-label="Mastery items">{visibleItems.map(item => <MasteryCard key={item.id} id={item.id}><CollectionEntry item={item} ownershipVerified showDucats={false} listedOrder={null} sellable={false} onSell={onSell} onUpdate={onUpdate} busy={ordersBusy} onGuide={() => setGuideFor({ id: item.id, name: item.name })}/></MasteryCard>)}</ul>
               <Pagination current={currentPage} total={totalPages} onChange={setPage}/>
             </>
             : <EmptyState title="Nothing left in this view" detail={items.length ? 'Try another search or clear a filter.' : 'Every masterable item the catalog knows is mastered.'}/>}
@@ -937,7 +951,7 @@ function BandCell({ kind, value, unit, aside, label, note }: { kind: string; val
   </div>
 }
 
-function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sellable, onSell, onUpdate, busy }: { item: CollectionItem; ownershipVerified: boolean; showDucats: boolean; listedOrder: MarketOrder | null; sellable: boolean; onSell: SellHandler; onUpdate: UpdateHandler; busy: boolean }) {
+function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sellable, onSell, onUpdate, busy, onGuide }: { item: CollectionItem; ownershipVerified: boolean; showDucats: boolean; listedOrder: MarketOrder | null; sellable: boolean; onSell: SellHandler; onUpdate: UpdateHandler; busy: boolean; onGuide?: () => void }) {
   const missing = item.quantity === 0
   const [artFailed, setArtFailed] = useState(false)
   const [selling, setSelling] = useState(false)
@@ -950,7 +964,7 @@ function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sel
   // mean. A listing that covers part of the holding keeps the control, as an edit of the listing
   // that already stands. Raising the count is the only honest way to sell the remainder.
   const remaining = sellable && (!listedOrder || listedOrder.quantity < item.quantity)
-  return <article className={`entry cat-${item.category}`} aria-label={label} data-held={item.quantity > 0 ? 'true' : 'false'}>
+  return <article className={`entry cat-${item.category}`} aria-label={label} data-held={item.quantity > 0 ? 'true' : 'false'} onClick={onGuide}>
     <div className="entry-well">
       {item.image_url && !artFailed
         ? <img src={item.image_url} alt={item.name} loading="lazy" decoding="async" onError={() => setArtFailed(true)}/>
@@ -999,8 +1013,23 @@ function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sel
       {remaining && (selling
         ? <SellForm item={item} listing={listedOrder ?? undefined} busy={busy} onSell={onSell} onUpdate={onUpdate} onDone={() => setSelling(false)}/>
         : <button type="button" className="stamp sell-open" disabled={busy} onClick={() => setSelling(true)}><span>{listedOrder ? 'Sell more' : 'Sell'}</span></button>)}
+      {onGuide && <button type="button" className="stamp guide-open" aria-label={`How to get ${item.name}`} onClick={event => { event.stopPropagation(); onGuide() }}><span>How to get it</span></button>}
     </div>
   </article>
+}
+
+/** A mastery card that shows how to get its item while hovered or focused. */
+function MasteryCard({ id, children }: { id: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  // A short delay, so sweeping the pointer across the grid does not read every card it crosses.
+  const show = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(true), 250) }
+  const hide = () => { window.clearTimeout(timer.current); setOpen(false) }
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return <li className={`guide-card${open ? ' guide-card-open' : ''}`} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
+    {children}
+    {open && <GuideHoverCard id={id}/>}
+  </li>
 }
 
 function Pagination({ current, total, onChange }: { current: number; total: number; onChange: (page: number) => void }) {

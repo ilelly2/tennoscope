@@ -9,6 +9,7 @@ mod authorization;
 mod catalog;
 mod catalog_cache;
 mod collection_prices;
+mod guide;
 mod inventory;
 #[cfg(target_os = "linux")]
 mod linux_proc;
@@ -36,6 +37,10 @@ pub use collection_prices::{
     CollectionPriceCache, CollectionPriceSource, DUMP_LOOKBACK_DAYS, MAX_DUMP_BYTES,
     PriceDumpError, PriceFetch, PriceTable, RELICS_RUN_HISTORY_URL, RelicsRunHttp, civil_date,
     dump_is_current, latest_dump, relic_base,
+};
+pub use guide::{
+    AcquisitionGuide, AcquisitionGuides, GUIDE_DROP_LIMIT, GuideBuild, GuideDrop, GuideDrops,
+    GuidePart, GuidePartKind, GuideRecipeLine,
 };
 pub use inventory::{
     INVENTORY_ENDPOINT, InventoryHttpTransport, InventoryJsonDecoder, MAX_INVENTORY_RESPONSE_BYTES,

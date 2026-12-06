@@ -31,6 +31,7 @@ use warframe_acquisition::LinuxProc as GameMemory;
 use warframe_acquisition::WindowsProc as GameMemory;
 
 mod access;
+mod acquisition_guide;
 mod kiosk_geometry;
 mod kiosk_hotkey;
 mod kiosk_log;
@@ -778,6 +779,26 @@ async fn get_setup_status(state: State<'_, SharedRuntime>) -> Result<SetupStatus
     })
     .await
     .map_err(|_| "setup task failed".to_owned())?
+}
+
+/// How to get one masterable item: its blueprint, parts, resources and where each drops.
+#[tauri::command]
+async fn get_acquisition_guide(
+    app: AppHandle,
+    state: State<'_, SharedRuntime>,
+    id: String,
+) -> Result<Option<warframe_acquisition::AcquisitionGuide>, String> {
+    let catalog_dir = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_owned())?
+        .app_data
+        .join("catalog");
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<acquisition_guide::GuideCache>()
+            .guide(&catalog_dir, &id)
+    })
+    .await
+    .map_err(|_| "guide task failed".to_owned())?
 }
 
 #[tauri::command]
@@ -2278,6 +2299,7 @@ pub fn run() {
             // last published, so the cell exists from the start, empty until a kiosk opens.
             app.manage(kiosk_view::KioskState::default());
             app.manage(kiosk_hotkey::KioskToggle::default());
+            app.manage(acquisition_guide::GuideCache::default());
             // Installed at runtime rather than on the builder: a desktop session that cannot
             // grab global keys (a Wayland compositor without them) must lose the hotkey, not
             // the app.
@@ -2335,6 +2357,7 @@ pub fn run() {
             get_view,
             get_setup_status,
             get_preferences,
+            get_acquisition_guide,
             set_mastery_marks,
             set_kiosk_hotkey,
             set_access_mode,

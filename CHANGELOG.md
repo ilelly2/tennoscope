@@ -15,6 +15,13 @@ see the difference.
 ## [Unreleased]
 
 ### Added
+- **How to get every item on the Mastery page.** Hover a card for a short summary: where the
+  blueprint comes from, what the foundry takes, and the build cost and time. Click it, or its
+  "How to get it" button, for the full guide: every part and resource with how many you hold,
+  where it is found (planets, Dojo research, vendors, fishing and mining), its best drop
+  locations by chance, the Void Relics for Prime parts and whether they are vaulted, the recipe
+  of crafted resources, and a link to the wiki. Items the catalog has no source for, such as
+  event and Kuva weapons, point to the wiki instead.
 - **A hotkey for the Ducat Kiosk prices.** Pick a key under Settings → Preferences. At the
   kiosk, the first press brings the prices up and reads the grid again at once instead of
   waiting for it to settle; the next press hides them until your next visit. There is no

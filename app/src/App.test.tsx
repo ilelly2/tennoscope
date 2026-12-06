@@ -8,7 +8,7 @@ const backend = vi.hoisted(() => ({
   refreshOrders: vi.fn(), removeOrder: vi.fn(), setOrderQuantity: vi.fn(),
   setMarketPresence: vi.fn(), createOrder: vi.fn(), updateOrder: vi.fn(),
   getVersionInfo: vi.fn(), updateCheck: vi.fn(), updateDownloadAndInstall: vi.fn(),
-  getPreferences: vi.fn(), setMasteryMarks: vi.fn(), setKioskHotkey: vi.fn(),
+  getPreferences: vi.fn(), setMasteryMarks: vi.fn(), setKioskHotkey: vi.fn(), getAcquisitionGuide: vi.fn(),
 }))
 const overlay = vi.hoisted(() => ({
   showRewardOverlay: vi.fn(),
@@ -1156,6 +1156,24 @@ describe('MVP desktop interface', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Frame 0/1' }))
     expect(screen.queryByRole('article', { name: 'Skana' })).not.toBeInTheDocument()
     expect(screen.getByRole('article', { name: 'Excalibur' })).toHaveAttribute('data-held', 'false')
+  })
+
+  it('opens the acquisition guide of a mastery item from its card and comes back', async () => {
+    backend.getSetupStatus.mockResolvedValue({ setup_complete: true, access_mode: 'full', desktop_capture_action_available: false })
+    backend.getAcquisitionGuide.mockResolvedValue({
+      path: 'excalibur', name: 'Excalibur', about: null, mastery_rank: 0, blueprint_credits: 25000, platinum: null,
+      build: null, drops: { top: [], total: 0 }, components: [], vaulted: false, wiki_url: null,
+    })
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Your collection' })
+    await userEvent.click(screen.getByRole('button', { name: 'Mastery' }))
+    await userEvent.click(screen.getByRole('button', { name: 'How to get Excalibur' }))
+    expect(await screen.findByRole('heading', { name: 'Excalibur' })).toBeInTheDocument()
+    expect(await screen.findByText('Market: 25,000 credits')).toBeInTheDocument()
+    expect(backend.getAcquisitionGuide).toHaveBeenCalledWith('excalibur')
+    expect(screen.queryByRole('list', { name: 'Mastery items' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Mastery' }))
+    expect(screen.getByRole('list', { name: 'Mastery items' })).toBeInTheDocument()
   })
 
   it('the mastery page says what it needs when the backend has no checklist', async () => {

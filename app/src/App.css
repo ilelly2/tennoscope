@@ -1511,3 +1511,40 @@ svg.set-glyph { background: none; fill: currentColor; padding: .125rem; }
   background: var(--plate); color: var(--platinum);
   font-family: var(--face-register); font-size: .8rem;
 }
+
+/* Mastery acquisition guides: a hover card over the grid, and a full page in its place. */
+.guide-card { position: relative; }
+.guide-card .entry { cursor: pointer; }
+.guide-open { align-self: start; padding: .45rem .7rem; }
+.guide-hover {
+  position: absolute; z-index: 20; top: calc(100% - var(--tight)); left: var(--tight); right: var(--tight);
+  display: grid; gap: .45rem; padding: var(--step);
+  background: var(--raised); border: 1px solid var(--rule-bright); box-shadow: 0 12px 28px rgb(0 0 0 / 55%);
+  font-family: var(--face-text); font-size: .78rem; line-height: 1.4; color: var(--platinum-dim);
+  pointer-events: none;
+}
+.guide-hover p { margin: 0; }
+.guide-hover dl { display: grid; gap: .2rem; margin: 0; }
+.guide-hover dt { margin-top: .3rem; font-family: var(--face-register); font-size: .56rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--platinum-deep); }
+.guide-hover dd { margin: 0; color: var(--platinum); }
+.guide-hover-rank { font-family: var(--face-register); font-size: .6rem; letter-spacing: .1em; text-transform: uppercase; color: var(--gold); }
+.guide-hover-more { font-size: .7rem; color: var(--platinum-deep); }
+
+.guide-head { grid-template-columns: minmax(0, 1fr); gap: var(--tight); justify-items: start; }
+.guide-head .marks { align-items: center; }
+.hallmark.vaulted { color: var(--oxblood); }
+.guide-error { color: var(--oxblood); }
+.guide-body { display: grid; gap: var(--course); margin-top: var(--course); }
+.guide-section h2 { margin: 0 0 var(--tight); font-family: var(--face-mark); font-size: 1.1rem; text-transform: uppercase; color: var(--platinum); }
+.guide-lines { margin: 0; padding-left: 1.1rem; color: var(--platinum); line-height: 1.5; }
+.guide-parts { display: grid; gap: var(--hair); margin: 0; padding: 0; list-style: none; }
+.guide-part { display: grid; gap: .5rem; padding: var(--step); background: var(--plate); box-shadow: inset 0 -1px 0 var(--rule); }
+.guide-part-head { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.guide-part-head b { font-family: var(--face-mark); font-size: 1rem; text-transform: uppercase; color: var(--platinum); }
+.guide-count { font-family: var(--face-register); font-size: .8rem; font-weight: 700; color: var(--gold); }
+.guide-source { margin: 0; font-size: .8rem; color: var(--platinum-dim); }
+.guide-label { font-family: var(--face-register); font-size: .56rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--platinum-deep); }
+.guide-drops ul, .guide-recipe ul { margin: .25rem 0 0; padding-left: 1.1rem; font-size: .8rem; line-height: 1.5; color: var(--platinum); }
+.guide-more, .guide-build { margin: .25rem 0 0; font-size: .78rem; color: var(--platinum-deep); }
+.guide-section > .guide-build { font-size: .9rem; color: var(--platinum); }
+.guide-part > .stamp { justify-self: start; }
