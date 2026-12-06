@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { openUrl } from '@tauri-apps/plugin-opener'
+import { releaseTagUrl } from './releaseUrl'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { stampReading } from './freshness'
 import { dismissedCount, readUpdateAutoCheck, readUpdatePrerelease, writeUpdateAutoCheck, writeUpdatePrerelease } from './settings'
@@ -18,10 +19,6 @@ export function UpdateMark({ onOpen }: { onOpen: () => void }) {
       <span className="update-text" aria-hidden="true">{notice.downloaded ? `Update ready: ${notice.version}` : `Update available: ${notice.version}`}</span>
     </button>}
   </>
-}
-
-function releaseTagUrl(version: string): string {
-  return `https://github.com/ilelly2/tennoscope/releases/tag/v${version}`
 }
 
 /**

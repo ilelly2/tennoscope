@@ -26,6 +26,8 @@ see the difference.
   still on screen. The chip now sits just inside the edge, clear of the name.
 - **No white line around the overlays on Windows 10.** Windows drew a 1px white border around
   the transparent kiosk and reward overlays, which showed as a hairline frame over the game.
+- **Open release page works again.** The button did nothing: the app was not allowed to open
+  this fork's GitHub pages, and the link left out the f that fork release tags carry.
 
 ## [0.14.1] - 2026-11-23
 

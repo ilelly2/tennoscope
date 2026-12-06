@@ -14,6 +14,9 @@ vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: vi.fn(() => 
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: vi.fn(() => Promise.resolve()) }))
 
 import { UpdatesSetting } from './UpdateSettings'
+import { releaseTagUrl } from './releaseUrl'
+import { ISSUE_URL } from './report'
+import capabilities from '../src-tauri/capabilities/default.json'
 import { bootUpdateChecks, resetUpdateStoreForTests } from './updateStore'
 
 const portable = {
@@ -210,5 +213,25 @@ describe('UpdatesSetting', () => {
     bootUpdateChecks()
     expect(await screen.findAllByText(/dismissed 0\.12\.0 twice/)).toHaveLength(2)
     expect(screen.queryByText(/the latest version/)).not.toBeInTheDocument()
+  })
+})
+
+describe('releaseTagUrl', () => {
+  // Fork tags carry an f before any prerelease suffix (v0.14.1f, v0.14.2f-rc2).
+  it('points a stable version at the fork tag', () => {
+    expect(releaseTagUrl('0.14.1')).toBe('https://github.com/ilelly2/tennoscope/releases/tag/v0.14.1f')
+  })
+
+  it('puts the f before a beta suffix', () => {
+    expect(releaseTagUrl('0.14.2-rc2')).toBe('https://github.com/ilelly2/tennoscope/releases/tag/v0.14.2f-rc2')
+  })
+
+  it('is a URL the opener capability allows', () => {
+    const allowed = capabilities.permissions
+      .flatMap(permission => typeof permission === 'object' && permission.identifier === 'opener:allow-open-url' ? permission.allow as { url?: string }[] : [])
+      .flatMap(entry => entry.url ?? [])
+    const opens = (url: string) => allowed.some(pattern => pattern.endsWith('/**') && url.startsWith(pattern.slice(0, -2)))
+    expect(opens(releaseTagUrl('0.14.2-rc2'))).toBe(true)
+    expect(opens(ISSUE_URL)).toBe(true)
   })
 })
