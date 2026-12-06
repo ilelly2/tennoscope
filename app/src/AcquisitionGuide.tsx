@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import type { AcquisitionGuide, GuideBuild, GuideDrops, GuidePart } from './backend'
-import { blueprintSources, dropLine, formatDuration, formatNumber, needsLine } from './guide'
+import { blueprintSources, dropLine, familyGuide, formatDuration, formatNumber, heldOf, needsLine, resourceChecklist } from './guide'
+import type { Checklist } from './guide'
 import { loadGuide } from './guideCache'
 
 type GuideState =
@@ -34,7 +35,7 @@ function buildLine(build: GuideBuild): string {
 }
 
 /** The short card shown while a mastery item is hovered or focused. */
-export function GuideHoverCard({ id }: { id: string }) {
+export function GuideHoverCard({ id, held }: { id: string; held: ReadonlyMap<string, number> }) {
   const guide = useGuide(id)
   if (guide.state === 'loading') return <div className="guide-hover" aria-busy="true">Reading the catalog…</div>
   return <div className="guide-hover" role="tooltip">
@@ -42,12 +43,17 @@ export function GuideHoverCard({ id }: { id: string }) {
       ? <p>{guide.message}</p>
       : guide.guide === null
         ? <p>The catalog has nothing on how to get this item.</p>
-        : <HoverSummary guide={guide.guide}/>}
+        : <HoverSummary guide={guide.guide} held={held}/>}
   </div>
 }
 
-function HoverSummary({ guide }: { guide: AcquisitionGuide }) {
+function readiness(check: Checklist): string {
+  return check.ready ? 'You have everything to build it' : `Missing ${check.missing} of ${check.lines.length} materials`
+}
+
+function HoverSummary({ guide, held }: { guide: AcquisitionGuide; held: ReadonlyMap<string, number> }) {
   const needs = needsLine(guide)
+  const check = guide.components.some(part => part.kind !== 'blueprint') ? resourceChecklist(guide, held) : null
   return <>
     {guide.mastery_rank > 0 && <p className="guide-hover-rank">Mastery rank {guide.mastery_rank}</p>}
     <dl>
@@ -55,6 +61,7 @@ function HoverSummary({ guide }: { guide: AcquisitionGuide }) {
       {blueprintSources(guide).map(line => <dd key={line}>{line}</dd>)}
       {needs && <><dt>Needs</dt><dd>{needs}</dd></>}
       {guide.build && <><dt>Build</dt><dd>{buildLine(guide.build)}</dd></>}
+      {check && <><dt>Resource check</dt><dd className={check.ready ? 'guide-ready' : undefined}>{readiness(check)}</dd></>}
     </dl>
     <p className="guide-hover-more">Click for the full guide</p>
   </>
@@ -76,7 +83,7 @@ export function GuidePage({ id, name, held, onBack, onOpen }: {
       <h1 id="guide-title" className="mark">{ready?.name ?? name}</h1>
       {ready?.about && <p className="prose">{ready.about}</p>}
       {ready && <div className="marks">
-        <span className="hallmark">Mastery rank {ready.mastery_rank}</span>
+        {ready.mastery_rank > 0 && <span className="hallmark">Mastery rank {ready.mastery_rank}</span>}
         {ready.vaulted && <span className="hallmark vaulted">Vaulted</span>}
         {ready.wiki_url && <button type="button" className="stamp" onClick={() => void openUrl(ready.wiki_url!)}>Open wiki page</button>}
       </div>}
@@ -92,7 +99,16 @@ export function GuidePage({ id, name, held, onBack, onOpen }: {
 function GuideBody({ guide, held, onOpen }: { guide: AcquisitionGuide; held: ReadonlyMap<string, number>; onOpen: (id: string, name: string) => void }) {
   const blueprint = guide.components.find(part => part.kind === 'blueprint')
   const materials = guide.components.filter(part => part.kind !== 'blueprint')
+  const family = familyGuide(guide.name)
   return <div className="guide-body">
+    {family && <section className="guide-section guide-family" aria-labelledby="guide-family">
+      <h2 id="guide-family">How to get {family.title}</h2>
+      <p className="prose">{family.summary}</p>
+      <ol className="guide-lines">{family.steps.map(step => <li key={step}>{step}</li>)}</ol>
+    </section>}
+
+    {materials.length > 0 && <ResourceCheck check={resourceChecklist(guide, held)}/>}
+
     <section className="guide-section" aria-labelledby="guide-blueprint">
       <h2 id="guide-blueprint">Blueprint</h2>
       <ul className="guide-lines">{blueprintSources(guide).map(line => <li key={line}>{line}</li>)}</ul>
@@ -114,17 +130,35 @@ function GuideBody({ guide, held, onOpen }: { guide: AcquisitionGuide; held: Rea
   </div>
 }
 
+function ResourceCheck({ check }: { check: Checklist }) {
+  return <section className="guide-section" aria-labelledby="guide-check">
+    <h2 id="guide-check">Resource check</h2>
+    <p className={`guide-check-summary${check.ready ? ' guide-ready' : ''}`}>
+      {readiness(check)}{check.credits > 0 && ` · ${formatNumber(check.credits)} credits to build`}
+    </p>
+    <table className="guide-check">
+      <thead><tr><th scope="col">Item</th><th scope="col">Need</th><th scope="col">Have</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        {check.lines.map(line => {
+          const short = line.need - line.have
+          return <tr key={line.path} className={short > 0 ? 'short' : 'enough'}>
+            <th scope="row">{line.name}</th>
+            <td>{formatNumber(line.need)}</td>
+            <td>{formatNumber(line.have)}</td>
+            <td>{short > 0 ? `Short ${formatNumber(short)}` : 'Enough'}</td>
+          </tr>
+        })}
+      </tbody>
+    </table>
+    <p className="guide-more">Counts come from your last inventory read. A part you have already built does not count the resources its blueprint takes.</p>
+  </section>
+}
+
 const kindLabel: Record<GuidePart['kind'], string> = {
   blueprint: 'Blueprint',
   part: 'Part',
   resource: 'Resource',
   ingredient: 'Weapon or item',
-}
-
-/** Copies held of a part: a Warframe part may be held as its built component or its blueprint. */
-function heldOf(part: GuidePart, held: ReadonlyMap<string, number>): { built: number; blueprints: number } {
-  const blueprintPath = part.path.endsWith('Component') ? `${part.path.slice(0, -'Component'.length)}Blueprint` : null
-  return { built: held.get(part.path) ?? 0, blueprints: blueprintPath ? held.get(blueprintPath) ?? 0 : 0 }
 }
 
 function MaterialRow({ part, held, onOpen }: { part: GuidePart; held: ReadonlyMap<string, number>; onOpen: (id: string, name: string) => void }) {
@@ -143,8 +177,12 @@ function MaterialRow({ part, held, onOpen }: { part: GuidePart; held: ReadonlyMa
     {part.source && <p className="guide-source">{part.source}</p>}
     {part.drops.total > 0 && <DropList drops={part.drops} relics={part.relics}/>}
     {part.recipe.length > 0 && <div className="guide-recipe">
-      <span className="guide-label">{part.source || part.drops.total ? 'Or craft it. Crafted from' : 'Crafted from'}</span>
-      <ul>{part.recipe.map(line => <li key={line.path}>{formatNumber(line.count)}× {line.name}{line.source && <span className="guide-source"> · {line.source}</span>}</li>)}</ul>
+      <span className="guide-label">{part.kind === 'part' ? 'Built from' : part.source || part.drops.total ? 'Or craft it. Crafted from' : 'Crafted from'}</span>
+      <ul>{part.recipe.map(line => <li key={line.path}>
+        {formatNumber(line.count)}× {line.name}
+        <span className="guide-held"> · have {formatNumber(held.get(line.path) ?? 0)}</span>
+        {line.source && <span className="guide-source"> · {line.source}</span>}
+      </li>)}</ul>
       {part.build && <p className="guide-build">{buildLine(part.build)}</p>}
     </div>}
     {part.kind === 'ingredient' && <button type="button" className="stamp" aria-label={`How to get ${part.name}`} onClick={() => onOpen(part.path, part.name)}>How to get it</button>}

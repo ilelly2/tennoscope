@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::{AcquisitionGuides, CatalogIndex, RelicRewardIndex};
+use crate::{
+    AcquisitionGuides, CatalogIndex, DE_EXPORT_INDEX_URL, DE_EXPORT_MANIFEST_URL, PartRecipe,
+    PartRecipes, RelicRewardIndex, decode_export_index, recipes_manifest_entry,
+};
 
 pub const RELIC_CATALOG_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 /// Version of the stored relic generation's format. A generation stamped with any other version
@@ -84,6 +87,42 @@ impl WfcdRelicCatalogHttp {
 impl RelicCatalogSource for WfcdRelicCatalogHttp {
     fn fetch(&self) -> Result<Vec<u8>, CatalogFetch> {
         fetch_bounded(&self.client, WFCD_RELICS_JSON_URL)
+    }
+}
+
+/// Part recipes change with game updates, a few times a month at most.
+pub const RECIPE_CATALOG_MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
+const RECIPE_CATALOG_SCHEMA: u32 = 1;
+const RECIPE_GENERATION_FILE: &str = "recipe-generation.json";
+
+/// The raw `ExportRecipes_en.json` bytes.
+pub trait RecipeCatalogSource {
+    fn fetch(&self) -> Result<Vec<u8>, CatalogFetch>;
+}
+
+/// DE's public export: the index names the current recipe file, which is then fetched.
+pub struct DeRecipesHttp {
+    client: Client,
+}
+
+impl DeRecipesHttp {
+    pub fn new() -> Result<Self, CatalogFetch> {
+        Ok(Self {
+            client: Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|_| CatalogFetch::Unavailable)?,
+        })
+    }
+}
+
+impl RecipeCatalogSource for DeRecipesHttp {
+    fn fetch(&self) -> Result<Vec<u8>, CatalogFetch> {
+        let index = fetch_bounded(&self.client, DE_EXPORT_INDEX_URL)?;
+        let index = decode_export_index(&index).ok_or(CatalogFetch::Unavailable)?;
+        let entry = recipes_manifest_entry(&index).ok_or(CatalogFetch::Unavailable)?;
+        fetch_bounded(&self.client, &format!("{DE_EXPORT_MANIFEST_URL}{entry}"))
     }
 }
 
@@ -231,8 +270,16 @@ impl CatalogCache {
     /// How to get each masterable item, from the stored generation. Read on demand rather than
     /// with every inventory refresh: the guides are only wanted when the player asks.
     pub fn load_guides(&self) -> Result<AcquisitionGuides, CatalogCacheError> {
+        self.load_guides_with_recipes(&PartRecipes::default())
+    }
+
+    /// As [`Self::load_guides`], with Warframe parts' own recipes from DE's export.
+    pub fn load_guides_with_recipes(
+        &self,
+        recipes: &PartRecipes,
+    ) -> Result<AcquisitionGuides, CatalogCacheError> {
         let (catalog_bytes, _) = self.read_generation()?;
-        AcquisitionGuides::from_wfcd_json(&catalog_bytes)
+        AcquisitionGuides::from_wfcd_json_with_recipes(&catalog_bytes, recipes)
             .map_err(|_| CatalogCacheError::Unavailable)
     }
 
@@ -364,6 +411,84 @@ impl RelicCatalogCache {
             source: CatalogLoadSource::StaleCache,
             fetched_unix: generation.fetched_unix,
         })
+    }
+}
+
+/// Part recipes from DE's export, stored trimmed beside the item catalog.
+pub struct RecipeCatalogCache {
+    directory: PathBuf,
+}
+
+impl RecipeCatalogCache {
+    pub fn new(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+        }
+    }
+
+    /// The stored recipes while they are younger than [`RECIPE_CATALOG_MAX_AGE_SECS`]; otherwise a
+    /// refetch, falling back to the stored copy when the export cannot be reached.
+    pub fn load_current(
+        &self,
+        source: &dyn RecipeCatalogSource,
+        now_unix: u64,
+    ) -> Result<PartRecipes, CatalogCacheError> {
+        let stored = self.load_cached();
+        if let Ok((recipes, fetched_unix)) = &stored
+            && now_unix
+                .checked_sub(*fetched_unix)
+                .is_some_and(|age| age < RECIPE_CATALOG_MAX_AGE_SECS)
+        {
+            return Ok(recipes.clone());
+        }
+        if let Ok(bytes) = source.fetch()
+            && let Ok(recipes) = PartRecipes::from_export_json(&bytes)
+            && !recipes.is_empty()
+        {
+            if let Err(error) = self.store(&recipes, now_unix) {
+                log::warn!("recipe catalog: cache write failed: {error}");
+            }
+            return Ok(recipes);
+        }
+        stored.map(|(recipes, _)| recipes)
+    }
+
+    fn store(&self, recipes: &PartRecipes, fetched_unix: u64) -> Result<(), CatalogCacheError> {
+        fs::create_dir_all(&self.directory).map_err(|_| CatalogCacheError::CacheWrite)?;
+        let mut list: Vec<&PartRecipe> = recipes.recipes().collect();
+        list.sort_by(|a, b| a.result.cmp(&b.result));
+        let catalog = serde_json::to_value(list).map_err(|_| CatalogCacheError::CacheWrite)?;
+        let content_hash = generation_hash(fetched_unix, &catalog)?;
+        let bytes = serde_json::to_vec(&Generation {
+            schema: RECIPE_CATALOG_SCHEMA,
+            fetched_unix,
+            catalog,
+            content_hash,
+        })
+        .map_err(|_| CatalogCacheError::CacheWrite)?;
+        AtomicFile::new(
+            self.directory.join(RECIPE_GENERATION_FILE),
+            OverwriteBehavior::AllowOverwrite,
+        )
+        .write(|file| file.write_all(&bytes).and_then(|_| file.sync_all()))
+        .map_err(|_| CatalogCacheError::CacheWrite)
+    }
+
+    fn load_cached(&self) -> Result<(PartRecipes, u64), CatalogCacheError> {
+        let bytes = fs::read(self.directory.join(RECIPE_GENERATION_FILE))
+            .map_err(|_| CatalogCacheError::Unavailable)?;
+        let generation: Generation =
+            serde_json::from_slice(&bytes).map_err(|_| CatalogCacheError::Unavailable)?;
+        if generation.schema != RECIPE_CATALOG_SCHEMA
+            || generation.content_hash
+                != generation_hash(generation.fetched_unix, &generation.catalog)
+                    .map_err(|_| CatalogCacheError::Unavailable)?
+        {
+            return Err(CatalogCacheError::Unavailable);
+        }
+        let list: Vec<PartRecipe> = serde_json::from_value(generation.catalog)
+            .map_err(|_| CatalogCacheError::Unavailable)?;
+        Ok((PartRecipes::from_recipes(list), generation.fetched_unix))
     }
 }
 

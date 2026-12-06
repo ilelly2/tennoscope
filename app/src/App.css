@@ -1548,3 +1548,14 @@ svg.set-glyph { background: none; fill: currentColor; padding: .125rem; }
 .guide-more, .guide-build { margin: .25rem 0 0; font-size: .78rem; color: var(--platinum-deep); }
 .guide-section > .guide-build { font-size: .9rem; color: var(--platinum); }
 .guide-part > .stamp { justify-self: start; }
+.guide-held { color: var(--platinum-deep); }
+.guide-ready { color: var(--gold); }
+.guide-family .prose { margin: 0 0 var(--tight); }
+.guide-check-summary { margin: 0 0 var(--tight); font-size: .9rem; color: var(--platinum); }
+.guide-check { width: 100%; border-collapse: collapse; font-size: .82rem; color: var(--platinum); }
+.guide-check th, .guide-check td { padding: .35rem .6rem; text-align: left; box-shadow: inset 0 -1px 0 var(--rule); }
+.guide-check thead th { font-family: var(--face-register); font-size: .56rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--platinum-deep); }
+.guide-check td:nth-child(2), .guide-check td:nth-child(3), .guide-check thead th:nth-child(2), .guide-check thead th:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+.guide-check tbody th { font-weight: 600; }
+.guide-check tr.enough td:last-child { color: var(--gold); }
+.guide-check tr.short td:last-child { color: var(--oxblood); }

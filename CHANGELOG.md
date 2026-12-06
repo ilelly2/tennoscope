@@ -20,8 +20,17 @@ see the difference.
   "How to get it" button, for the full guide: every part and resource with how many you hold,
   where it is found (planets, Dojo research, vendors, fishing and mining), its best drop
   locations by chance, the Void Relics for Prime parts and whether they are vaulted, the recipe
-  of crafted resources, and a link to the wiki. Items the catalog has no source for, such as
-  event and Kuva weapons, point to the wiki instead.
+  of crafted resources, and a link to the wiki.
+- **What each Warframe part takes.** A Chassis, Neuroptics or Systems now lists the resources
+  its own blueprint needs and its build cost and time, read from Digital Extreme's public
+  export, which is downloaded the first time a guide opens and kept for a week.
+- **A resource check on every guide.** It totals everything the item and its parts take, with
+  the credits to build them, against what your last inventory read held, and marks each line
+  enough or short. The hover card says how many materials are still missing. A part you have
+  already built does not count what its blueprint takes.
+- **One guide for each family of weapons.** Kuva, Tenet and Coda weapons, Prisma items, Wraith
+  and Vandal weapons, Dex gifts, Founders items, Mk1 weapons and bred companions each share a
+  short step-by-step guide on how to get them.
 - **A hotkey for the Ducat Kiosk prices.** Pick a key under Settings → Preferences. At the
   kiosk, the first press brings the prices up and reads the grid again at once instead of
   waiting for it to settle; the next press hides them until your next visit. There is no

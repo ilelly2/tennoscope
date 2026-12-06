@@ -41,6 +41,24 @@ const lanka: AcquisitionGuide = {
   ],
 }
 
+const ash: AcquisitionGuide = {
+  path: '/Lotus/Powersuits/Ninja/Ninja', name: 'Ash', about: null, mastery_rank: 0, blueprint_credits: 35000, platinum: null,
+  build: { credits: 25000, seconds: 259200, quantity: 1 }, drops: none, vaulted: false, wiki_url: null,
+  components: [
+    { path: '/Lotus/Types/Recipes/WarframeRecipes/AshBlueprint', name: 'Blueprint', count: 1, kind: 'blueprint', source: null, drops: none, relics: false, recipe: [], build: null },
+    {
+      path: '/Lotus/Types/Recipes/WarframeRecipes/AshChassisComponent', name: 'Chassis', count: 1, kind: 'part', source: null, relics: false,
+      drops: { top: [{ location: 'Earth/Grineer Shipyard (Assassination)', chance: 38.72, rarity: 'Common' }], total: 1 },
+      build: { credits: 15000, seconds: 43200, quantity: 1 },
+      recipe: [
+        { path: '/Lotus/Types/Items/MiscItems/Morphic', name: 'Morphics', count: 1, source: 'Location: Mars, Phobos' },
+        { path: '/Lotus/Types/Items/MiscItems/Ferrite', name: 'Ferrite', count: 1000, source: null },
+      ],
+    },
+    { path: '/Lotus/Types/Items/MiscItems/OrokinCell', name: 'Orokin Cell', count: 1, kind: 'resource', source: null, drops: none, relics: false, recipe: [], build: null },
+  ],
+}
+
 beforeEach(() => {
   resetGuideCacheForTests()
   backend.getAcquisitionGuide.mockReset()
@@ -51,7 +69,7 @@ afterEach(cleanup)
 describe('GuideHoverCard', () => {
   it('summarises the blueprint, the materials and the build', async () => {
     backend.getAcquisitionGuide.mockResolvedValue(lanka)
-    render(<GuideHoverCard id={lanka.path}/>)
+    render(<GuideHoverCard id={lanka.path} held={new Map()}/>)
     const card = await screen.findByRole('tooltip')
     expect(card).toHaveTextContent('Market: 15,000 credits')
     expect(card).toHaveTextContent('600× Alloy Plate, 5× Fieldron, Bo')
@@ -62,22 +80,78 @@ describe('GuideHoverCard', () => {
 
   it('asks the backend once per item however often it is hovered', async () => {
     backend.getAcquisitionGuide.mockResolvedValue(lanka)
-    const { unmount } = render(<GuideHoverCard id={lanka.path}/>)
+    const { unmount } = render(<GuideHoverCard id={lanka.path} held={new Map()}/>)
     await screen.findByRole('tooltip')
     unmount()
-    render(<GuideHoverCard id={lanka.path}/>)
+    render(<GuideHoverCard id={lanka.path} held={new Map()}/>)
     await screen.findByText(/Market: 15,000 credits/)
     expect(backend.getAcquisitionGuide).toHaveBeenCalledTimes(1)
   })
 })
 
+describe('GuideHoverCard readiness', () => {
+  it('says how many materials are still missing', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue(ash)
+    render(<GuideHoverCard id={ash.path} held={new Map([['/Lotus/Types/Items/MiscItems/Ferrite', 2000]])}/>)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Missing 4 of 5')
+  })
+
+  it('says when everything is in hand', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue(ash)
+    render(<GuideHoverCard id={ash.path} held={new Map([
+      ['/Lotus/Types/Recipes/WarframeRecipes/AshBlueprint', 1],
+      ['/Lotus/Types/Recipes/WarframeRecipes/AshChassisComponent', 1],
+      ['/Lotus/Types/Items/MiscItems/OrokinCell', 1],
+    ])}/>)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('You have everything to build it')
+  })
+
+  it('gives a family item its family line', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue({ ...lanka, name: 'Kuva Hek', blueprint_credits: null, components: [] })
+    render(<GuideHoverCard id="/Lotus/Weapons/Grineer/KuvaHek" held={new Map()}/>)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Vanquish a Kuva Lich carrying it.')
+  })
+})
+
 describe('GuidePage', () => {
-  function renderPage(held = new Map<string, number>()) {
+  function renderPage(held = new Map<string, number>(), id = lanka.path, name = 'Lanka') {
     const onBack = vi.fn()
     const onOpen = vi.fn()
-    render(<GuidePage id={lanka.path} name="Lanka" held={held} onBack={onBack} onOpen={onOpen}/>)
+    render(<GuidePage id={id} name={name} held={held} onBack={onBack} onOpen={onOpen}/>)
     return { onBack, onOpen }
   }
+
+  it('checks every resource the item and its parts take against what is held', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue(ash)
+    renderPage(new Map([['/Lotus/Types/Items/MiscItems/Ferrite', 2500], ['/Lotus/Types/Items/MiscItems/OrokinCell', 1]]), ash.path, 'Ash')
+    const checker = await screen.findByRole('region', { name: 'Resource check' })
+    expect(checker).toHaveTextContent('Missing 3 of 5')
+    expect(checker).toHaveTextContent('40,000 credits')
+    const ferrite = within(checker).getByRole('row', { name: /Ferrite/ })
+    expect(ferrite).toHaveTextContent('1,000')
+    expect(ferrite).toHaveTextContent('2,500')
+    expect(ferrite).toHaveTextContent('Enough')
+    const morphics = within(checker).getByRole('row', { name: /Morphics/ })
+    expect(morphics).toHaveTextContent('Short 1')
+  })
+
+  it('lists what a Warframe part takes, with what is held of each', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue(ash)
+    renderPage(new Map([['/Lotus/Types/Items/MiscItems/Ferrite', 2500]]), ash.path, 'Ash')
+    const chassis = await screen.findByRole('listitem', { name: 'Chassis' })
+    expect(chassis).toHaveTextContent('Built from')
+    expect(within(chassis).getByText(/1,000× Ferrite/)).toHaveTextContent('have 2,500')
+    expect(within(chassis).getByText(/1× Morphics/)).toHaveTextContent('Location: Mars, Phobos')
+    expect(chassis).toHaveTextContent('15,000 credits · 12 hours')
+  })
+
+  it('explains the family way to get an item, beside what the catalog has', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue({ ...lanka, name: 'Tenet Envoy', blueprint_credits: null, components: [] })
+    renderPage(new Map(), '/Lotus/Weapons/Corpus/TenetEnvoy', 'Tenet Envoy')
+    const family = await screen.findByRole('region', { name: 'How to get Tenet weapons' })
+    expect(family).toHaveTextContent('Sister of Parvos')
+    expect(within(family).getAllByRole('listitem').length).toBeGreaterThan(2)
+  })
 
   it('lays out every material with what is held, where it is found and where it drops', async () => {
     backend.getAcquisitionGuide.mockResolvedValue(lanka)

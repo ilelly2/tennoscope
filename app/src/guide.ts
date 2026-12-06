@@ -1,4 +1,7 @@
-import type { AcquisitionGuide, GuideDrop } from './backend'
+import type { AcquisitionGuide, GuideDrop, GuidePart } from './backend'
+import { familyGuide } from './families'
+
+export { familyGuide } from './families'
 
 const count = new Intl.NumberFormat('en-US')
 
@@ -51,7 +54,7 @@ export function blueprintSources(guide: AcquisitionGuide): string[] {
   }
   if (guide.vaulted) lines.push('Vaulted: these relics no longer drop. Trade for the parts or wait for a Prime Resurgence.')
   if (guide.platinum) lines.push(`${lines.length ? 'Or buy it built' : 'Market'}: ${formatNumber(guide.platinum)} platinum`)
-  if (!lines.length) lines.push('The catalog lists no source for this item. The wiki has the details.')
+  if (!lines.length) lines.push(familyGuide(guide.name)?.summary ?? 'The catalog lists no source for this item. The wiki has the details.')
   return lines
 }
 
@@ -76,4 +79,62 @@ export function heldCounts(items: readonly { id: string; quantity: number }[]): 
     held.set(path, (held.get(path) ?? 0) + item.quantity)
   }
   return held
+}
+
+/** Copies held of a part: a Warframe part may be held as its built component or its blueprint. */
+export function heldOf(part: { path: string }, held: ReadonlyMap<string, number>): { built: number; blueprints: number } {
+  const blueprintPath = part.path.endsWith('Component') ? `${part.path.slice(0, -'Component'.length)}Blueprint` : null
+  return { built: held.get(part.path) ?? 0, blueprints: blueprintPath ? held.get(blueprintPath) ?? 0 : 0 }
+}
+
+export interface ChecklistLine {
+  path: string
+  name: string
+  kind: GuidePart['kind']
+  need: number
+  have: number
+}
+
+export interface Checklist {
+  /** The blueprint, parts and whole items first, then every resource, summed across the parts. */
+  lines: ChecklistLine[]
+  /** Foundry credits for the item and every part still to build. */
+  credits: number
+  /** Lines short of what they need. */
+  missing: number
+  ready: boolean
+}
+
+/**
+ * Everything building the item takes, against what the last inventory read held. A part already
+ * built does not count what its own blueprint would have taken; a part held only as a blueprint
+ * counts as the part, but its resources are still needed.
+ */
+export function resourceChecklist(guide: AcquisitionGuide, held: ReadonlyMap<string, number>): Checklist {
+  const lines: ChecklistLine[] = []
+  const resources = new Map<string, ChecklistLine>()
+  const addResource = (path: string, name: string, count: number) => {
+    const seen = resources.get(path)
+    if (seen) seen.need += count
+    else resources.set(path, { path, name, kind: 'resource', need: count, have: held.get(path) ?? 0 })
+  }
+  let credits = guide.build?.credits ?? 0
+  for (const part of guide.components) {
+    if (part.kind === 'resource') continue
+    const have = heldOf(part, held)
+    lines.push({ path: part.path, name: part.name, kind: part.kind, need: part.count, have: have.built + have.blueprints })
+  }
+  for (const part of guide.components) {
+    if (part.kind === 'resource') addResource(part.path, part.name, part.count)
+  }
+  for (const part of guide.components) {
+    if (part.kind !== 'part' || !part.recipe.length) continue
+    const builds = Math.ceil(Math.max(0, part.count - heldOf(part, held).built) / (part.build?.quantity ?? 1))
+    if (!builds) continue
+    credits += (part.build?.credits ?? 0) * builds
+    for (const line of part.recipe) addResource(line.path, line.name, line.count * builds)
+  }
+  lines.push(...resources.values())
+  const missing = lines.filter(line => line.have < line.need).length
+  return { lines, credits, missing, ready: missing === 0 }
 }

@@ -16,6 +16,7 @@ mod linux_proc;
 mod market;
 mod mastery;
 mod orchestrator;
+mod part_recipes;
 mod relic_catalog;
 mod reward_memory;
 mod reward_ui_memory;
@@ -29,7 +30,8 @@ pub use catalog::{
 };
 pub use catalog_cache::{
     CatalogCache, CatalogCacheError, CatalogFetch, CatalogLoad, CatalogLoadSource, CatalogSource,
-    RELIC_CATALOG_MAX_AGE_SECS, RELIC_CATALOG_SCHEMA, RelicCatalogCache, RelicCatalogLoad,
+    DeRecipesHttp, RECIPE_CATALOG_MAX_AGE_SECS, RELIC_CATALOG_MAX_AGE_SECS, RELIC_CATALOG_SCHEMA,
+    RecipeCatalogCache, RecipeCatalogSource, RelicCatalogCache, RelicCatalogLoad,
     RelicCatalogSource, WFCD_ALL_JSON_URL, WFCD_RELICS_JSON_URL, WfcdCatalogHttp,
     WfcdRelicCatalogHttp,
 };
@@ -54,6 +56,10 @@ pub use market::{
 };
 pub use mastery::{Holdings, MasteryEvidence, MasteryLedger};
 pub use orchestrator::{AcquisitionFailure, InventoryAcquirer};
+pub use part_recipes::{
+    DE_EXPORT_INDEX_URL, DE_EXPORT_MANIFEST_URL, PartIngredient, PartRecipe, PartRecipes,
+    decode_export_index, recipes_manifest_entry,
+};
 pub use relic_catalog::RelicRewardIndex;
 pub use reward_memory::{
     RewardFingerprint, RewardHeapAddressOrder, RewardHit, RewardMemoryScanner, RewardNeedle,

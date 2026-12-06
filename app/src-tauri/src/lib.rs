@@ -794,8 +794,13 @@ async fn get_acquisition_guide(
         .app_data
         .join("catalog");
     tauri::async_runtime::spawn_blocking(move || {
+        let recipes = warframe_acquisition::DeRecipesHttp::new()
+            .map_err(|_| "could not start the recipe download".to_owned())?;
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
         app.state::<acquisition_guide::GuideCache>()
-            .guide(&catalog_dir, &id)
+            .guide(&catalog_dir, &id, &recipes, now_unix)
     })
     .await
     .map_err(|_| "guide task failed".to_owned())?

@@ -33,7 +33,9 @@ const CATALOG: &str = r#"[
         {"chance":16.67,"location":"Axi N4 Relic (Radiant)","rarity":"Uncommon","type":"Nekros Prime Chassis"},
         {"chance":11,"location":"Axi N4 Relic","rarity":"Uncommon","type":"Nekros Prime Chassis"},
         {"chance":13,"location":"Axi N4 Relic (Exceptional)","rarity":"Uncommon","type":"Nekros Prime Chassis"},
-        {"chance":2,"location":"Lith G1 Relic","rarity":"Rare","type":"Nekros Prime Chassis"}
+        {"chance":2,"location":"Lith G1 Relic","rarity":"Rare","type":"Nekros Prime Chassis"},
+        {"chance":25.33,"location":"Vanguard P1 Relic (Flawless)","rarity":"Uncommon","type":"Nekros Prime Chassis"},
+        {"chance":11,"location":"Vanguard P1 Relic","rarity":"Uncommon","type":"Nekros Prime Chassis"}
       ]}
    ]},
   {"uniqueName":"/Lotus/Weapons/Corpus/LongGuns/CrpBFG/Lanka","name":"Lanka","type":"Rifle","category":"Primary",
@@ -266,10 +268,12 @@ fn relic_refinements_collapse_to_one_relic_line() {
         chassis.drops.top,
         [
             drop("Axi N4 Relic", None, "Uncommon"),
+            // Prime Resurgence's Vanguard relics are relics like any other.
+            drop("Vanguard P1 Relic", None, "Uncommon"),
             drop("Lith G1 Relic", None, "Rare"),
         ]
     );
-    assert_eq!(chassis.drops.total, 2);
+    assert_eq!(chassis.drops.total, 3);
     assert!(chassis.relics);
 }
 

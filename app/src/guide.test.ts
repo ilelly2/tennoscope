@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AcquisitionGuide, GuidePart } from './backend'
-import { blueprintSources, catalogPath, dropLine, formatDuration, heldCounts, needsLine } from './guide'
+import { blueprintSources, catalogPath, dropLine, familyGuide, formatDuration, heldCounts, needsLine, resourceChecklist } from './guide'
 
 const none = { top: [], total: 0 }
 function part(overrides: Partial<GuidePart>): GuidePart {
@@ -50,6 +50,10 @@ describe('blueprintSources', () => {
   it('says plainly when the catalog has no source', () => {
     expect(blueprintSources(guide({}))).toEqual(['The catalog lists no source for this item. The wiki has the details.'])
   })
+
+  it('names the family way to get an item the catalog has no source for', () => {
+    expect(blueprintSources(guide({ name: 'Kuva Bramma' }))).toEqual(['Vanquish a Kuva Lich carrying it.'])
+  })
 })
 
 describe('needsLine', () => {
@@ -82,5 +86,100 @@ describe('heldCounts', () => {
     expect(held.get('/Lotus/Gun')).toBe(3)
     expect(held.get('/Lotus/Cell')).toBe(7)
     expect(catalogPath('/Lotus/Gun#3')).toBe('/Lotus/Gun')
+  })
+})
+
+describe('familyGuide', () => {
+  it('gives every weapon of a family the same guide', () => {
+    expect(familyGuide('Kuva Bramma')?.title).toBe('Kuva weapons')
+    expect(familyGuide('Kuva Twin Stubbas')).toBe(familyGuide('Kuva Hek'))
+    expect(familyGuide('Tenet Exec')?.title).toBe('Tenet weapons')
+    expect(familyGuide('Coda Hema')?.title).toBe('Coda weapons')
+    expect(familyGuide('Dual Coda Torxica')?.title).toBe('Coda weapons')
+    expect(familyGuide('Prisma Gorgon')?.title).toBe('Prisma items')
+    expect(familyGuide('Latron Wraith')?.title).toBe('Wraith and Vandal weapons')
+    expect(familyGuide('Quanta Vandal')?.title).toBe('Wraith and Vandal weapons')
+    expect(familyGuide('Dex Nikana')?.title).toBe('Dex weapons')
+    expect(familyGuide('Excalibur Prime')?.title).toBe('Founders items')
+    expect(familyGuide('Smeeta Kavat')?.title).toBe('Kavats')
+    expect(familyGuide('Panzer Vulpaphyla')?.title).toBe('Predasites and Vulpaphylas')
+    expect(familyGuide('Mk1-Braton')?.title).toBe('Mk1 weapons')
+  })
+
+  it('leaves everything else to the catalog', () => {
+    expect(familyGuide('Lanka')).toBeNull()
+    expect(familyGuide('Ash Prime')).toBeNull()
+    expect(familyGuide('Kuvasa')).toBeNull()
+  })
+
+  it('every family has a summary and steps', () => {
+    for (const name of ['Kuva Hek', 'Tenet Envoy', 'Coda Pox', 'Prisma Lenz', 'Viper Wraith', 'Dex Furis', 'Lato Prime', 'Sunika Kubrow', 'Adarza Kavat', 'Vizier Predasite', 'Helminth Charger', 'Mk1-Paris']) {
+      const family = familyGuide(name)!
+      expect(family.summary.length, name).toBeGreaterThan(10)
+      expect(family.steps.length, name).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('resourceChecklist', () => {
+  const frame = guide({
+    name: 'Ash Prime',
+    build: { credits: 25000, seconds: 259200, quantity: 1 },
+    components: [
+      part({ path: '/bp', name: 'Blueprint', kind: 'blueprint' }),
+      part({
+        path: '/Chassis', name: 'Chassis', build: { credits: 15000, seconds: 43200, quantity: 1 },
+        recipe: [{ path: '/Rubedo', name: 'Rubedo', count: 400, source: null }, { path: '/Gallium', name: 'Gallium', count: 3, source: null }],
+      }),
+      part({
+        path: '/Systems', name: 'Systems', build: { credits: 15000, seconds: 43200, quantity: 1 },
+        recipe: [{ path: '/Rubedo', name: 'Rubedo', count: 100, source: null }, { path: '/Cell', name: 'Orokin Cell', count: 1, source: null }],
+      }),
+      part({ path: '/Cell', name: 'Orokin Cell', kind: 'resource', count: 2 }),
+    ],
+  })
+
+  it('totals every resource the item and its parts take, against what is held', () => {
+    const check = resourceChecklist(frame, new Map([['/Rubedo', 450], ['/Cell', 5], ['/bp', 1]]))
+    expect(check.lines.map(line => [line.name, line.need, line.have])).toEqual([
+      ['Blueprint', 1, 1],
+      ['Chassis', 1, 0],
+      ['Systems', 1, 0],
+      ['Orokin Cell', 3, 5],
+      ['Rubedo', 500, 450],
+      ['Gallium', 3, 0],
+    ])
+    expect(check.credits).toBe(55000)
+    expect(check.missing).toBe(4)
+    expect(check.ready).toBe(false)
+  })
+
+  it('does not count what an already built part would have taken', () => {
+    const check = resourceChecklist(frame, new Map([['/bp', 1], ['/Chassis', 1], ['/Cell', 2], ['/Rubedo', 100]]))
+    expect(check.lines.map(line => [line.name, line.need, line.have])).toEqual([
+      ['Blueprint', 1, 1],
+      ['Chassis', 1, 1],
+      ['Systems', 1, 0],
+      ['Orokin Cell', 3, 2],
+      ['Rubedo', 100, 100],
+    ])
+    expect(check.credits).toBe(40000)
+  })
+
+  it('is ready when everything is held', () => {
+    const check = resourceChecklist(frame, new Map([['/bp', 1], ['/Chassis', 1], ['/Systems', 1], ['/Cell', 2]]))
+    expect(check.ready).toBe(true)
+    expect(check.missing).toBe(0)
+    expect(check.credits).toBe(25000)
+  })
+
+  it('counts a held part blueprint as the part, though its resources are still needed', () => {
+    const check = resourceChecklist(frame, new Map([['/Chassis', 0]]))
+    expect(check.lines.find(line => line.name === 'Chassis')?.have).toBe(0)
+    const withBlueprint = resourceChecklist({
+      ...frame,
+      components: [part({ path: '/X/AshChassisComponent', name: 'Chassis', recipe: [{ path: '/Rubedo', name: 'Rubedo', count: 400, source: null }] })],
+    }, new Map([['/X/AshChassisBlueprint', 1]]))
+    expect(withBlueprint.lines.map(line => [line.name, line.need, line.have])).toEqual([['Chassis', 1, 1], ['Rubedo', 400, 0]])
   })
 })

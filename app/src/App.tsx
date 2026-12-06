@@ -933,7 +933,7 @@ function MasteryPage({ view, onSell, onUpdate, ordersBusy }: { view: AppView; on
 
           {filtered.length
             ? <>
-              <ul className="collection-grid" aria-label="Mastery items">{visibleItems.map(item => <MasteryCard key={item.id} id={item.id}><CollectionEntry item={item} ownershipVerified showDucats={false} listedOrder={null} sellable={false} onSell={onSell} onUpdate={onUpdate} busy={ordersBusy} onGuide={() => setGuideFor({ id: item.id, name: item.name })}/></MasteryCard>)}</ul>
+              <ul className="collection-grid" aria-label="Mastery items">{visibleItems.map(item => <MasteryCard key={item.id} id={item.id} held={held}><CollectionEntry item={item} ownershipVerified showDucats={false} listedOrder={null} sellable={false} onSell={onSell} onUpdate={onUpdate} busy={ordersBusy} onGuide={() => setGuideFor({ id: item.id, name: item.name })}/></MasteryCard>)}</ul>
               <Pagination current={currentPage} total={totalPages} onChange={setPage}/>
             </>
             : <EmptyState title="Nothing left in this view" detail={items.length ? 'Try another search or clear a filter.' : 'Every masterable item the catalog knows is mastered.'}/>}
@@ -1019,7 +1019,7 @@ function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sel
 }
 
 /** A mastery card that shows how to get its item while hovered or focused. */
-function MasteryCard({ id, children }: { id: string; children: ReactNode }) {
+function MasteryCard({ id, held, children }: { id: string; held: ReadonlyMap<string, number>; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   // A short delay, so sweeping the pointer across the grid does not read every card it crosses.
@@ -1028,7 +1028,7 @@ function MasteryCard({ id, children }: { id: string; children: ReactNode }) {
   useEffect(() => () => window.clearTimeout(timer.current), [])
   return <li className={`guide-card${open ? ' guide-card-open' : ''}`} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
     {children}
-    {open && <GuideHoverCard id={id}/>}
+    {open && <GuideHoverCard id={id} held={held}/>}
   </li>
 }
 

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::CatalogError;
+use crate::{CatalogError, PartRecipes};
 
 /// The most drop locations a line lists. The full count still travels as [`GuideDrops::total`].
 pub const GUIDE_DROP_LIMIT: usize = 8;
@@ -98,6 +98,19 @@ pub struct GuideDrop {
 
 impl AcquisitionGuides {
     pub fn from_wfcd_json(bytes: &[u8]) -> Result<Self, CatalogError> {
+        Self::read(bytes, None)
+    }
+
+    /// As [`Self::from_wfcd_json`], with what each Warframe part's own blueprint takes filled in
+    /// from DE's export, which WFCD does not carry.
+    pub fn from_wfcd_json_with_recipes(
+        bytes: &[u8],
+        recipes: &PartRecipes,
+    ) -> Result<Self, CatalogError> {
+        Self::read(bytes, Some(recipes))
+    }
+
+    fn read(bytes: &[u8], recipes: Option<&PartRecipes>) -> Result<Self, CatalogError> {
         let raw: Vec<RawItem> =
             serde_json::from_slice(bytes).map_err(|_| CatalogError::InvalidJson)?;
         let by_path: HashMap<&str, &RawItem> = raw
@@ -107,7 +120,7 @@ impl AcquisitionGuides {
         let items = raw
             .iter()
             .filter(|item| item.masterable && item.unique_name.starts_with("/Lotus/"))
-            .map(|item| (item.unique_name.clone(), guide_for(item, &by_path)))
+            .map(|item| (item.unique_name.clone(), guide_for(item, &by_path, recipes)))
             .collect();
         Ok(Self { items })
     }
@@ -132,7 +145,11 @@ impl AcquisitionGuides {
     }
 }
 
-fn guide_for(item: &RawItem, by_path: &HashMap<&str, &RawItem>) -> AcquisitionGuide {
+fn guide_for(
+    item: &RawItem,
+    by_path: &HashMap<&str, &RawItem>,
+    recipes: Option<&PartRecipes>,
+) -> AcquisitionGuide {
     // WFCD repeats a component rather than counting it (Akbronco lists Bronco Prime twice), so
     // components are grouped by path and their counts summed, keeping the first entry's data.
     let mut grouped: Vec<(&RawComponent, u32)> = Vec::new();
@@ -148,7 +165,7 @@ fn guide_for(item: &RawItem, by_path: &HashMap<&str, &RawItem>) -> AcquisitionGu
     }
     let mut components: Vec<GuidePart> = grouped
         .into_iter()
-        .map(|(component, count)| part_for(component, count, by_path))
+        .map(|(component, count)| part_for(component, count, by_path, recipes))
         .collect();
     components.sort_by_key(|part| kind_order(part.kind));
 
@@ -171,7 +188,12 @@ fn guide_for(item: &RawItem, by_path: &HashMap<&str, &RawItem>) -> AcquisitionGu
     }
 }
 
-fn part_for(component: &RawComponent, count: u32, by_path: &HashMap<&str, &RawItem>) -> GuidePart {
+fn part_for(
+    component: &RawComponent,
+    count: u32,
+    by_path: &HashMap<&str, &RawItem>,
+    recipes: Option<&PartRecipes>,
+) -> GuidePart {
     let own = by_path.get(component.unique_name.as_str()).copied();
     let kind = if component.name == "Blueprint" {
         GuidePartKind::Blueprint
@@ -197,6 +219,28 @@ fn part_for(component: &RawComponent, count: u32, by_path: &HashMap<&str, &RawIt
             .and_then(source_text),
         _ => None,
     };
+    let mut recipe = recipe_of(&component.components, by_path);
+    let mut build = build_of(
+        component.build_price,
+        component.build_time,
+        component.build_quantity,
+    );
+    // WFCD stops at a Warframe part; DE's export says what the part's blueprint takes.
+    if kind == GuidePartKind::Part
+        && recipe.is_empty()
+        && let Some(found) = recipes.and_then(|recipes| recipes.get(&component.unique_name))
+    {
+        recipe = found
+            .ingredients
+            .iter()
+            .map(|line| recipe_line(&line.path, None, line.count, None, by_path))
+            .collect();
+        build = Some(GuideBuild {
+            credits: found.credits,
+            seconds: found.seconds,
+            quantity: found.quantity,
+        });
+    }
     GuidePart {
         path: component.unique_name.clone(),
         name: component.name.clone(),
@@ -205,49 +249,55 @@ fn part_for(component: &RawComponent, count: u32, by_path: &HashMap<&str, &RawIt
         source,
         drops,
         relics,
-        recipe: recipe_of(&component.components, by_path),
-        build: build_of(
-            component.build_price,
-            component.build_time,
-            component.build_quantity,
-        ),
+        recipe,
+        build,
     }
 }
 
 fn recipe_of(lines: &[RawSubComponent], by_path: &HashMap<&str, &RawItem>) -> Vec<GuideRecipeLine> {
     let mut recipe: Vec<GuideRecipeLine> = Vec::new();
     for line in lines {
-        let own = by_path.get(line.unique_name.as_str()).copied();
-        let name = line
-            .name
-            .clone()
-            .or_else(|| own.map(|item| item.name.clone()))
-            .unwrap_or_else(|| {
-                line.unique_name
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned()
-            });
+        let count = line.item_count.unwrap_or(1).max(1);
+        let read = recipe_line(
+            &line.unique_name,
+            line.name.as_deref(),
+            count,
+            line.description.as_deref(),
+            by_path,
+        );
         // The crafted resource's own blueprint is the thing being read, not a material.
-        if name == "Blueprint" || line.unique_name.ends_with("Blueprint") {
+        if read.name == "Blueprint" || line.unique_name.ends_with("Blueprint") {
             continue;
         }
-        let count = line.item_count.unwrap_or(1).max(1);
         match recipe.iter_mut().find(|seen| seen.path == line.unique_name) {
             Some(seen) => seen.count += count,
-            None => recipe.push(GuideRecipeLine {
-                path: line.unique_name.clone(),
-                name,
-                count,
-                source: own
-                    .and_then(|item| item.description.as_deref())
-                    .or(line.description.as_deref())
-                    .and_then(source_text),
-            }),
+            None => recipe.push(read),
         }
     }
     recipe
+}
+
+/// One material of a recipe, named and placed from its own catalogue record where there is one.
+fn recipe_line(
+    path: &str,
+    name: Option<&str>,
+    count: u32,
+    description: Option<&str>,
+    by_path: &HashMap<&str, &RawItem>,
+) -> GuideRecipeLine {
+    let own = by_path.get(path).copied();
+    GuideRecipeLine {
+        path: path.to_owned(),
+        name: name
+            .map(str::to_owned)
+            .or_else(|| own.map(|item| item.name.clone()))
+            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or_default().to_owned()),
+        count,
+        source: own
+            .and_then(|item| item.description.as_deref())
+            .or(description)
+            .and_then(source_text),
+    }
 }
 
 const fn kind_order(kind: GuidePartKind) -> u8 {
@@ -295,7 +345,7 @@ fn relic_name(location: &str) -> Option<&str> {
     let era = words.next()?;
     let _code = words.next()?;
     let relic = words.next()?;
-    (matches!(era, "Lith" | "Meso" | "Neo" | "Axi" | "Requiem")
+    (matches!(era, "Lith" | "Meso" | "Neo" | "Axi" | "Requiem" | "Vanguard")
         && relic == "Relic"
         && words.next().is_none())
     .then_some(base)
