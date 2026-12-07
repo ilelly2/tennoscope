@@ -345,8 +345,10 @@ fn relic_name(location: &str) -> Option<&str> {
     let era = words.next()?;
     let _code = words.next()?;
     let relic = words.next()?;
-    (matches!(era, "Lith" | "Meso" | "Neo" | "Axi" | "Requiem" | "Vanguard")
-        && relic == "Relic"
+    (matches!(
+        era,
+        "Lith" | "Meso" | "Neo" | "Axi" | "Requiem" | "Vanguard"
+    ) && relic == "Relic"
         && words.next().is_none())
     .then_some(base)
 }
