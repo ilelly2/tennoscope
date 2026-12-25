@@ -32,11 +32,17 @@ see the difference.
   and Vandal weapons, Dex gifts, Founders items, Mk1 weapons and bred companions each share a
   short step-by-step guide on how to get them.
 - **A hotkey for the Ducat Kiosk prices.** Pick a key under Settings → Preferences. At the
-  kiosk, the first press brings the prices up and reads the grid again at once instead of
-  waiting for it to settle; the next press hides them until your next visit. There is no
+  kiosk, a press with no prices on screen brings them up and reads the grid again at once
+  instead of waiting for it to settle, and says so if it finds none; a press with prices on
+  screen hides them until your next visit. There is no
   default key, and a bare letter, number or Space is refused, since it would fire in chat.
 
 ### Fixed
+- **Ducat Kiosk prices no longer vanish at 4K.** The reader finds the grid by its lines of text,
+  and was calibrated on 1080p and 1440p screens. At 4K the letters are too thick for it, so the
+  prices showed for a moment as the kiosk opened and then faded for the rest of the visit. A
+  taller screen is now brought down to the size the reader knows. A page it still cannot place
+  is read anyway and judged by its text, so busy art or a one-item filter no longer blanks it.
 - **A half-hidden top row of the Ducat Kiosk keeps its prices.** A card scrolled partly behind
   the grid's top edge took its price chip out of view with its corner, even though its name was
   still on screen. The chip now sits just inside the edge, clear of the name.

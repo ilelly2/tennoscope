@@ -203,12 +203,16 @@ pub fn grid_chip_mask(
     dy: i32,
     chip_w_1080: f32,
 ) -> Option<(u32, u32, u32, u32)> {
-    let (right, top) = tile_anchor(width, height, col, row)?;
+    let (right, corner) = tile_anchor(width, height, col, row)?;
     let scale = height as f32;
     // `dy` arrives in the overlay's design pixels (the published scroll offset); tile_anchor
     // works in capture pixels. Pane and frame scale together, so one height factor converts.
-    let top = top + dy as f32 / CAL * scale;
-    if top < ROW_TOPS_MIN_CLIP * scale || top > PANE_BOTTOM * scale {
+    let corner = corner + dy as f32 / CAL * scale;
+    // A card half behind the pane's top edge has its chip pinned to that edge (the overlay's
+    // `chipTop`), so the mask has to follow it there, or the chip reads back as grid text.
+    let pinned = PINNED_CHIP_REACH * scale;
+    let top = corner.max((ROW_TOPS_MIN_CLIP * scale).min(corner + pinned));
+    if top + CHIP_H * scale < ROW_TOPS_MIN_CLIP * scale || top > PANE_BOTTOM * scale {
         return None;
     }
     Some(mask_box(
@@ -260,6 +264,10 @@ pub fn total_chip_mask(width: u32, height: u32) -> (u32, u32, u32, u32) {
 const PAIR_DESCENT_PX: f32 = 3.0;
 /// The grid pane's top clip as a height fraction: chips scrolled above it are not drawn.
 const ROW_TOPS_MIN_CLIP: f32 = fx(193.0);
+/// A chip's rendered height, and how far below its card's corner the overlay may pin it so a
+/// half-hidden card keeps its price: down to one chip-height above the name.
+const CHIP_H: f32 = fx(24.0);
+const PINNED_CHIP_REACH: f32 = fx(98.0);
 
 /// Clip `[right-w_1080*scale, top) x (w_1080, h_1080)*scale` into the frame.
 fn mask_box(
@@ -384,6 +392,15 @@ mod tests {
         // Chips scrolled past the pane's own clip edge are not drawn and not masked.
         assert_eq!(
             grid_chip_mask(1920, 1080, 0, 0, 900, PRICE_CHIP_W_1080),
+            None
+        );
+        // A card half behind the pane's top edge has its chip pinned to that edge, and the mask
+        // goes with it; a card scrolled right out has neither.
+        let pinned =
+            grid_chip_mask(1920, 1080, 0, 0, -53, PRICE_CHIP_W_1080).expect("pinned chip masks");
+        assert_eq!(pinned.1, 190, "the pane's top edge at 193, less the fringe");
+        assert_eq!(
+            grid_chip_mask(1920, 1080, 0, 0, -160, PRICE_CHIP_W_1080),
             None
         );
         // Absent tiles do not mask either.

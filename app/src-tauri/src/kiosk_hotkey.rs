@@ -2,8 +2,9 @@
 //!
 //! The overlay already shows itself when the kiosk opens and re-reads the grid whenever it
 //! settles, so the key exists for the moments that loop gets wrong: prices that faded and did
-//! not come back, or prices the player wants out of the way. One press brings the prices up and
-//! asks the poller for a read right now, skipping the settle wait; the next press hides them.
+//! not come back, or prices the player wants out of the way. With no prices on screen a press
+//! brings them up and asks the poller for a read right now, skipping the settle wait; with
+//! prices on screen it hides them.
 //! Hiding lasts for the visit: the next kiosk visit starts shown, as the overlay always has.
 //!
 //! Registered from Rust, not the webview, so the key works while the main window is closed and
@@ -14,23 +15,11 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcut, Shortcut, ShortcutState};
 
 use crate::kiosk_view::KioskState;
 use crate::overlay_window;
-
-/// Where a kiosk visit's prices stand with respect to the hotkey.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Mode {
-    /// The visit as the overlay runs it on its own: shown, reading on every settle.
-    #[default]
-    Automatic,
-    /// The player pressed the key to bring the prices up.
-    Shown,
-    /// The player pressed the key to put them away.
-    Hidden,
-}
 
 /// What one press of the key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,52 +30,80 @@ pub enum Press {
     ShowAndRefresh,
 }
 
-/// The hotkey's half of a kiosk visit, shared by the monitor (which opens visits) and the key
-/// handler. `refresh` is the poller's read-now request.
+/// The hotkey's half of a kiosk visit, shared by the monitor (which opens visits and draws the
+/// prices) and the key handler. `refresh` is the poller's read-now request.
 #[derive(Default)]
 pub struct KioskToggle {
-    mode: Mutex<Mode>,
+    visit: Mutex<Visit>,
     refresh: Arc<AtomicBool>,
 }
 
+#[derive(Default)]
+struct Visit {
+    /// The player put the prices away.
+    hidden: bool,
+    /// Prices are drawn and have not faded.
+    drawn: bool,
+    /// Looks in a row that could not follow the grid.
+    lost_looks: u8,
+}
+
+/// How many lost looks fade the prices. Mirrors the overlay's `NULL_STREAK_TO_FADE`.
+const LOST_LOOKS_TO_FADE: u8 = 3;
+
 impl KioskToggle {
-    /// A new visit starts the way the overlay always has, shown, and with no stale read-now
-    /// request left over from the last one. The returned flag is the new poller's.
+    /// A visit is opening: shown, with no leftover request. Returns the read-now flag to poll.
     pub fn begin_visit(&self) -> Arc<AtomicBool> {
-        if let Ok(mut mode) = self.mode.lock() {
-            *mode = Mode::Automatic;
+        if let Ok(mut visit) = self.visit.lock() {
+            *visit = Visit::default();
         }
         self.refresh.store(false, Ordering::Release);
         Arc::clone(&self.refresh)
     }
 
-    /// The player put the prices away; nothing else may bring them back this visit.
-    pub fn hidden(&self) -> bool {
-        self.mode.lock().is_ok_and(|mode| *mode == Mode::Hidden)
+    /// The overlay was given a fresh read of the screen.
+    pub fn published(&self, any_prices: bool) {
+        if let Ok(mut visit) = self.visit.lock() {
+            visit.drawn = any_prices;
+            visit.lost_looks = 0;
+        }
     }
 
-    /// Advance on a key press. The first press of a visit always shows and re-reads, since the
-    /// usual reason to reach for the key is prices that are missing, not prices to hide.
+    /// The poller looked at the grid, and could or could not follow it.
+    pub fn looked(&self, followed: bool) {
+        if let Ok(mut visit) = self.visit.lock() {
+            if followed {
+                visit.lost_looks = 0;
+                return;
+            }
+            visit.lost_looks = visit.lost_looks.saturating_add(1);
+            if visit.lost_looks >= LOST_LOOKS_TO_FADE {
+                visit.drawn = false;
+            }
+        }
+    }
+
+    /// The player put the prices away; nothing else may bring them back this visit.
+    pub fn hidden(&self) -> bool {
+        self.visit.lock().is_ok_and(|visit| visit.hidden)
+    }
+
+    /// One press of the key: put away prices that are on screen, and otherwise bring them up and
+    /// read the grid now. Going by what is on screen rather than by the last press is the point:
+    /// prices that faded by themselves used to spend a press on hiding nothing.
     pub fn press(&self, visit_live: bool) -> Press {
         if !visit_live {
             return Press::Ignore;
         }
-        let Ok(mut mode) = self.mode.lock() else {
+        let Ok(mut visit) = self.visit.lock() else {
             return Press::Ignore;
         };
-        let press = match *mode {
-            Mode::Automatic | Mode::Hidden => Press::ShowAndRefresh,
-            Mode::Shown => Press::Hide,
-        };
-        *mode = match press {
-            Press::ShowAndRefresh => Mode::Shown,
-            Press::Hide => Mode::Hidden,
-            Press::Ignore => *mode,
-        };
-        if press == Press::ShowAndRefresh {
-            self.refresh.store(true, Ordering::Release);
+        visit.hidden = visit.drawn && !visit.hidden;
+        if visit.hidden {
+            return Press::Hide;
         }
-        press
+        self.refresh.store(true, Ordering::Release);
+        Press::ShowAndRefresh
     }
 }
 
@@ -141,7 +158,11 @@ fn on_press(app: &AppHandle) {
         match press {
             Press::Ignore => {}
             Press::Hide => overlay_window::hide_kiosk_overlay(&app),
-            Press::ShowAndRefresh => overlay_window::show_kiosk_overlay(&app),
+            Press::ShowAndRefresh => {
+                overlay_window::show_kiosk_overlay(&app);
+                // The overlay says the key was heard, and says so if nothing comes of it.
+                let _ = app.emit_to("kiosk-overlay", "kiosk-asked", ());
+            }
         }
     });
 }
@@ -151,21 +172,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_press_of_a_visit_shows_and_reads_then_presses_alternate() {
+    fn a_press_hides_prices_on_screen_and_otherwise_reads() {
         let toggle = KioskToggle::default();
         let refresh = toggle.begin_visit();
-        assert_eq!(toggle.press(true), Press::ShowAndRefresh);
-        assert!(
-            refresh.swap(false, Ordering::AcqRel),
-            "the poller is asked to read now"
-        );
-        assert!(!toggle.hidden());
+        let asked = || refresh.swap(false, Ordering::AcqRel);
+        assert_eq!(toggle.press(true), Press::ShowAndRefresh, "nothing drawn");
+        assert!(asked(), "the poller is asked to read now");
+        assert_eq!(toggle.press(true), Press::ShowAndRefresh, "still nothing");
+        assert!(asked());
+
+        toggle.published(true);
         assert_eq!(toggle.press(true), Press::Hide);
         assert!(toggle.hidden());
-        assert!(!refresh.load(Ordering::Acquire), "hiding asks for no read");
+        assert!(!asked(), "hiding asks for no read");
         assert_eq!(toggle.press(true), Press::ShowAndRefresh);
         assert!(!toggle.hidden());
-        assert!(refresh.load(Ordering::Acquire));
+        assert!(asked());
+    }
+
+    #[test]
+    fn faded_prices_do_not_cost_a_press() {
+        let toggle = KioskToggle::default();
+        toggle.begin_visit();
+        toggle.published(true);
+        toggle.looked(false);
+        toggle.looked(false);
+        toggle.looked(true);
+        toggle.looked(false);
+        assert_eq!(toggle.press(true), Press::Hide, "a stray miss fades nothing");
+        toggle.press(true);
+        for _ in 0..3 {
+            toggle.looked(false);
+        }
+        assert_eq!(toggle.press(true), Press::ShowAndRefresh, "they had faded");
+        toggle.published(false);
+        assert_eq!(toggle.press(true), Press::ShowAndRefresh, "an empty page");
     }
 
     #[test]
@@ -174,18 +215,13 @@ mod tests {
         let refresh = toggle.begin_visit();
         assert_eq!(toggle.press(false), Press::Ignore);
         assert!(!refresh.load(Ordering::Acquire));
-        assert_eq!(
-            toggle.press(true),
-            Press::ShowAndRefresh,
-            "an ignored press does not advance the toggle"
-        );
     }
 
     #[test]
     fn a_new_visit_starts_shown_with_no_leftover_read_request() {
         let toggle = KioskToggle::default();
         let refresh = toggle.begin_visit();
-        toggle.press(true);
+        toggle.published(true);
         toggle.press(true);
         assert!(toggle.hidden());
         refresh.store(true, Ordering::Release);

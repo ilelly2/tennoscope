@@ -1402,6 +1402,9 @@ pub(crate) fn run(
                         // `select_kiosk_strip` has published the matched capture rectangle.
                         overlay_window::show_kiosk_overlay(&app);
                     }
+                    if let Some(toggle) = app.try_state::<crate::kiosk_hotkey::KioskToggle>() {
+                        toggle.published(!view.cells.is_empty() || !view.basket.is_empty());
+                    }
                     emit_kiosk_update(&app, Some(session));
                 }) {
                     stash_publish(&chips, view);
@@ -1418,6 +1421,9 @@ pub(crate) fn run(
                 // close/reopen boundary.
                 if let Some(kiosk) = app.try_state::<KioskState>() {
                     let _ = kiosk.run_if_current(session, || {
+                        if let Some(toggle) = app.try_state::<crate::kiosk_hotkey::KioskToggle>() {
+                            toggle.looked(verdict.is_some());
+                        }
                         let _ = app.emit_to(
                             "kiosk-overlay",
                             "kiosk-scroll",
@@ -1755,6 +1761,9 @@ pub trait KioskFrameSource {
 pub struct ScreenKioskSource {
     capture: reward_capture::GameCapture,
     recent: Option<(Instant, image::DynamicImage)>,
+    /// Where the grid was last found, so a look its label rows cannot be told apart on still
+    /// comes from the right monitor.
+    matched: Option<overlay_window::WindowRect>,
     /// The last view the overlay is drawing right now, shared with the publish arm: its
     /// chips are painted out of every new capture, because monitor-scoped capture rungs
     /// (portal, KWin) frame our own window along with the game.
@@ -1815,6 +1824,7 @@ impl ScreenKioskSource {
         Self {
             capture: reward_capture::GameCapture::new(),
             recent: None,
+            matched: None,
             chips: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -1834,13 +1844,36 @@ impl ScreenKioskSource {
     fn capture_frame(&mut self) -> Result<(image::DynamicImage, Vec<f32>), &'static str> {
         let mut candidates = self.capture.capture_candidates()?;
         for candidate in &mut candidates {
+            fit_kiosk_capture(&mut candidate.image);
             self.mask_chips(&mut candidate.image);
         }
-        let (selected, profile) = select_kiosk_strip(candidates)?;
+        let (selected, profile) = select_kiosk_strip(candidates, &mut self.matched)?;
         let frame = selected.image;
         self.recent = Some((Instant::now(), frame.clone()));
         Ok((frame, profile))
     }
+}
+
+/// The tallest frame the kiosk readers are calibrated on.
+const KIOSK_CAPTURE_MAX_HEIGHT: u32 = 1440;
+
+/// Bring a taller capture down to the size the kiosk readers know.
+///
+/// The label locator counts strokes up to three pixels wide, which is what a letter measures at
+/// 1080p and 1440p. A 4K letter is about twice that, so half its edges stopped counting while
+/// the fine detail in the card art still did, and the labels sank into the art: the grid read
+/// once as it opened, before the art had loaded, then went blind for the rest of the visit.
+/// Every offset downstream is measured in this frame's own pixels and leaves as design pixels,
+/// so nothing else needs to know.
+fn fit_kiosk_capture(frame: &mut image::DynamicImage) {
+    let (width, height) = (frame.width(), frame.height());
+    if height <= KIOSK_CAPTURE_MAX_HEIGHT {
+        return;
+    }
+    let scaled =
+        u64::from(width) * u64::from(KIOSK_CAPTURE_MAX_HEIGHT) + u64::from(height) / 2;
+    let width = (scaled / u64::from(height)) as u32;
+    *frame = frame.thumbnail_exact(width.max(1), KIOSK_CAPTURE_MAX_HEIGHT);
 }
 
 fn kiosk_strip(frame: &image::DynamicImage) -> (Vec<f32>, u32) {
@@ -1848,21 +1881,31 @@ fn kiosk_strip(frame: &image::DynamicImage) -> (Vec<f32>, u32) {
     (kiosk_scroll::row_profiles(frame, x, y, w, h), y)
 }
 
+/// Pick the frame showing the grid: the one whose label rows stand out, or, on a look where none
+/// do, the monitor they last stood out on. A lone candidate is the game's own window and needs
+/// no telling apart. Which rows hold labels is the poller's question, not this one's: answering
+/// it here made every busy page look like a capture failure.
 fn select_kiosk_strip(
     candidates: Vec<reward_capture::CapturedFrame>,
+    matched: &mut Option<overlay_window::WindowRect>,
 ) -> Result<(reward_capture::CapturedFrame, Vec<f32>), &'static str> {
-    candidates
-        .into_iter()
-        .find_map(|candidate| {
-            let (profile, strip_top) = kiosk_strip(&candidate.image);
-            let at = kiosk_geometry::label_anchors(profile.len());
-            kiosk_scroll::label_offset(&profile, strip_top as i32, at.first_top, at.pitch, at.band)
-                .map(|_| {
-                    reward_ocr::publish_latest_matched_rect(candidate.rect);
-                    (candidate, profile)
-                })
-        })
-        .ok_or("the kiosk is not visible on any captured monitor")
+    let alone = candidates.len() == 1;
+    let mut fallback = None;
+    for candidate in candidates {
+        let (profile, strip_top) = kiosk_strip(&candidate.image);
+        let at = kiosk_geometry::label_anchors(profile.len());
+        if kiosk_scroll::label_offset(&profile, strip_top as i32, at.first_top, at.pitch, at.band)
+            .is_some()
+        {
+            reward_ocr::publish_latest_matched_rect(candidate.rect);
+            *matched = Some(candidate.rect);
+            return Ok((candidate, profile));
+        }
+        if alone || *matched == Some(candidate.rect) {
+            fallback = Some((candidate, profile));
+        }
+    }
+    fallback.ok_or("the kiosk is not visible on any captured monitor")
 }
 
 impl KioskFrameSource for ScreenKioskSource {
@@ -1925,6 +1968,45 @@ const KIOSK_SETTLE_LOOKS: u32 = 2;
 /// without moving the grid a pixel; the locator still names the bands, so a read after this
 /// many looks publishes anchored on the locator alone instead of never publishing at all.
 const KIOSK_UNMEASURED_READ_LOOKS: u32 = 3;
+
+/// When to try reading a page whose label rows did not stand out. Each try costs a full OCR
+/// pass, and the usual reason for a page like that is another window over the game, so failures
+/// space themselves out; the grid moving, a new page or the player's hotkey starts it over.
+struct GuessBackoff {
+    next: Option<Instant>,
+    wait: Duration,
+}
+
+impl GuessBackoff {
+    const FIRST_WAIT: Duration = Duration::from_secs(2);
+    const LONGEST_WAIT: Duration = Duration::from_secs(30);
+
+    const fn new() -> Self {
+        Self {
+            next: None,
+            wait: Self::FIRST_WAIT,
+        }
+    }
+
+    fn due(&self) -> bool {
+        self.next.is_none_or(|at| Instant::now() >= at)
+    }
+
+    fn failed(&mut self) {
+        self.next = Some(Instant::now() + self.wait);
+        self.wait = (self.wait * 2).min(Self::LONGEST_WAIT);
+    }
+}
+
+/// Whether a read taken on a guessed offset found the grid: two names read with conviction, or
+/// one read all but perfectly (a filter can leave a single item).
+fn guess_holds(read: &Result<KioskRead, &'static str>) -> bool {
+    const LONE_CELL_SCORE: f32 = 0.95;
+    confident_cells(read) >= 2
+        || read
+            .as_ref()
+            .is_ok_and(|frame| frame.cells.iter().any(|cell| cell.score >= LONE_CELL_SCORE))
+}
 
 /// The kiosk poller's body, with the screen and the join as parameters.
 ///
@@ -1990,6 +2072,10 @@ where
         // rides the next settle directly instead of paying the ladder again. Retired the
         // moment it stops reading text.
         let mut phase_correction: i32 = 0;
+        // The located offset that correction was proven at.
+        let mut corrected_at: i32 = 0;
+        let mut guesses = GuessBackoff::new();
+        let mut blank_looks = 0_u32;
         // Set when an unmeasured run falls through to a locator-anchored read, cleared at the
         // read so the normal two-look settle gate resumes afterwards.
         let mut unmeasured_fell_through = false;
@@ -2016,6 +2102,7 @@ where
             // frontend drops whatever it is showing.
             if reanchor.swap(false, Ordering::AcqRel) {
                 epoch += 1;
+                guesses = GuessBackoff::new();
             }
             // The cheap look first. Motion is frame to frame: only pixels that actually moved
             // between two looks count, so a still screen is still at ANY offset from anything.
@@ -2098,6 +2185,7 @@ where
                     reading.map_or(0, |strip| strip.len()),
                 )));
                 static_looks = 0;
+                guesses = GuessBackoff::new();
                 std::thread::sleep(timing.motion_interval);
                 continue;
             }
@@ -2107,7 +2195,11 @@ where
             // the two-look gate for this one read; the locator gates it on its own.
             // The player's hotkey asks for a read now: the grid is still on this look, which is
             // all the second look would have proved, so the wait is the only thing it skips.
-            let read_now = unmeasured_fell_through | refresh.swap(false, Ordering::AcqRel);
+            let asked = refresh.swap(false, Ordering::AcqRel);
+            if asked {
+                guesses = GuessBackoff::new();
+            }
+            let read_now = unmeasured_fell_through | asked;
             unmeasured_fell_through = false;
             if !read_now {
                 static_looks = static_looks.saturating_add(1);
@@ -2118,23 +2210,47 @@ where
                 }
             }
             looks_still += 1;
-            looks_reads += 1;
             static_looks = 0;
             let strip_rows = reading.map_or(0, |strip| strip.len());
-            let located = reading.and_then(|strip| {
-                let at = kiosk_geometry::label_anchors(strip.len());
+            let at = kiosk_geometry::label_anchors(strip_rows);
+            let gated = reading.and_then(|strip| {
                 kiosk_scroll::label_offset(strip, at.strip_top, at.first_top, at.pitch, at.band)
-                    .map(|located| (located.dy, at.pitch, located.bands))
             });
-            last_located_dy = located.as_ref().map(|located| located.0);
-            let Some((dy, pitch, bands_present)) = located else {
-                // No label band anywhere in the pane: an animation frame, a capture that came
-                // back torn, or a grid the player has filtered down to nothing. None of those
-                // is a closed kiosk, and none of them is worth publishing over a good view.
-                log::debug!("[DEBUG-kiosk] no labels located: skipping this look");
-                std::thread::sleep(timing.interval);
+            last_located_dy = gated.map(|located| located.dy);
+            // Label rows that do not stand out are not proof of an empty pane, only of a busy
+            // one, so the page still gets read at the likeliest offset and its text decides.
+            let guessed = gated.is_none();
+            let located = gated.or_else(|| {
+                guesses.due().then_some(())?;
+                kiosk_scroll::label_offset_guess(
+                    reading?,
+                    at.strip_top,
+                    at.first_top,
+                    at.pitch,
+                    at.band,
+                )
+            });
+            let Some(located) = located else {
+                // An animation frame, a window over the game, or a grid filtered down to
+                // nothing. None of those is a closed kiosk, and none is worth publishing over a
+                // good view, but chips drawn for a page that is no longer there have to go.
+                emit_scroll(None);
+                blank_looks = blank_looks.saturating_add(1);
+                std::thread::sleep(if blank_looks < KIOSK_UNMEASURED_READ_LOOKS {
+                    timing.motion_interval
+                } else {
+                    timing.interval
+                });
                 continue;
             };
+            looks_reads += 1;
+            let (dy, pitch, bands_present) = (located.dy, at.pitch, located.bands);
+            // A whole-pitch correction answers which band the fold named, and that is a new
+            // question once the grid has moved: carried over, it hides the pane's last row.
+            if phase_correction != 0 && (dy - corrected_at).abs() > pitch / 8 {
+                phase_correction -=
+                    pitch * (phase_correction as f32 / pitch as f32).round() as i32;
+            }
             // The fold answers a phase, and a live pane can make that answer wrong in two
             // different ways. A sparse pane (few populated rows after sales, a hover card
             // swallowing bands) can resolve the fold's tied run a whole pitch off: every
@@ -2237,8 +2353,23 @@ where
                 }
                 if read_confidence > 0 {
                     phase_correction = read_dy - dy;
+                    corrected_at = dy;
                 }
             }
+            if guessed {
+                if !guess_holds(&read) {
+                    guesses.failed();
+                    log::debug!(
+                        "[DEBUG-kiosk] no labels located, and reading at dy={dy} found none"
+                    );
+                    phase_correction = 0;
+                    emit_scroll(None);
+                    std::thread::sleep(timing.motion_interval);
+                    continue;
+                }
+                guesses = GuessBackoff::new();
+            }
+            blank_looks = 0;
             let dy = read_dy;
             let final_confidence = confident_cells(&read);
             match read {
@@ -2980,13 +3111,109 @@ mod tests {
         ))
         .expect("kiosk fixture");
         reward_ocr::clear_latest_matched_rect();
+        let mut matched = None;
+        assert!(
+            select_kiosk_strip(
+                vec![frame(0, blank.clone()), frame(1920, blank.clone())],
+                &mut matched
+            )
+            .is_err(),
+            "two monitors and no grid on either"
+        );
 
-        let (selected, profile) = select_kiosk_strip(vec![frame(0, blank), frame(1920, kiosk)])
-            .expect("second monitor contains the kiosk");
+        let (selected, profile) = select_kiosk_strip(
+            vec![frame(0, blank.clone()), frame(1920, kiosk)],
+            &mut matched,
+        )
+        .expect("second monitor contains the kiosk");
 
         assert_eq!(selected.rect.x, 1920);
         assert!(!profile.is_empty());
         assert_eq!(reward_ocr::latest_matched_rect(), Some(selected.rect));
+
+        // A look whose labels do not stand out stays on the monitor they last stood out on.
+        let (selected, _) = select_kiosk_strip(
+            vec![frame(0, blank.clone()), frame(1920, blank)],
+            &mut matched,
+        )
+        .expect("the grid was here a look ago");
+        assert_eq!(selected.rect.x, 1920);
+    }
+
+    /// The game at 4K: letter strokes outgrow the locator's three-pixel reach while card art
+    /// does not, which left the grid unlocated from the moment its art loaded.
+    #[test]
+    fn a_4k_kiosk_locates_like_the_captures_it_was_calibrated_on() {
+        for fixture in [
+            "kiosk-hover-polluted.png",
+            "kiosk-selected-chips-baked-1440p.png",
+        ] {
+            let native = image::open(format!(
+                "{}/tests/fixtures/kiosk/{fixture}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .expect("kiosk fixture");
+            let mut frame =
+                native.resize_exact(3840, 2160, image::imageops::FilterType::Lanczos3);
+            let locate = |frame: &image::DynamicImage| {
+                let (profile, top) = kiosk_strip(frame);
+                let at = kiosk_geometry::label_anchors(profile.len());
+                kiosk_scroll::label_offset(&profile, top as i32, at.first_top, at.pitch, at.band)
+            };
+            assert_eq!(locate(&frame), None, "{fixture}: the failure this covers");
+            fit_kiosk_capture(&mut frame);
+            assert_eq!((frame.width(), frame.height()), (2560, 1440));
+            assert!(locate(&frame).is_some(), "{fixture} at 4K locates");
+        }
+        let mut small = image::DynamicImage::ImageRgba8(image::RgbaImage::new(1920, 1080));
+        fit_kiosk_capture(&mut small);
+        assert_eq!((small.width(), small.height()), (1920, 1080));
+    }
+
+    /// Bands that are there but do not stand out from the art, as a busy page's do.
+    fn drowned_strip() -> Vec<f32> {
+        label_strip().iter().map(|row| row + 200.0).collect()
+    }
+
+    /// The page still gets read, and what it says decides: names read with conviction publish.
+    #[test]
+    fn a_page_whose_labels_do_not_stand_out_is_read_anyway() {
+        let page = || {
+            Ok(KioskRead {
+                cells: vec![scripted_cell("Lex Prime Barrel"), scripted_cell("Braton Prime Stock")],
+                basket: vec![],
+            })
+        };
+        let anchors = kiosk_geometry::label_anchors(790);
+        assert_eq!(
+            kiosk_scroll::label_offset(
+                &drowned_strip(),
+                anchors.strip_top,
+                anchors.first_top,
+                anchors.pitch,
+                anchors.band
+            ),
+            None
+        );
+        let source = ScriptedKiosk::new(vec![page()])
+            .with_profiles(vec![Some(drowned_strip()); 6]);
+        let (_, _, published) = run_poller(source);
+        let published = published.lock().expect("published");
+        assert_eq!(published[0].cells.len(), 2);
+    }
+
+    /// Another window over the game reads as nothing: no publish, and no OCR pass per look.
+    #[test]
+    fn a_page_that_reads_as_nothing_is_not_read_again_and_again() {
+        let reads = Arc::new(StdMutex::new(Vec::new()));
+        let source = ScriptedKiosk::new(vec![])
+            .with_reads_by_dy(vec![])
+            .recorder_reads(&reads)
+            .with_profiles(vec![Some(drowned_strip()); 60]);
+        let (_, _, published) = run_poller(source);
+        assert!(published.lock().expect("published").is_empty());
+        let reads = reads.lock().expect("reads").len();
+        assert!((1..=9).contains(&reads), "one ladder, not {reads} reads");
     }
 
     fn scripted_cell(name: &str) -> GridCell {

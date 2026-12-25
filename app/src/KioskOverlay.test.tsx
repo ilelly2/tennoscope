@@ -488,6 +488,30 @@ describe('kiosk overlay route', () => {
     expect(screen.getAllByText('Mastery: no live inventory')).toHaveLength(1)
   })
 
+  it('answers the hotkey: reading, then prices, or that there were none', async () => {
+    await renderKiosk(kioskView({}))
+    vi.useFakeTimers()
+    try {
+      act(() => events.listeners['kiosk-asked']?.({ payload: null }))
+      expect(screen.getByRole('status')).toHaveTextContent('Reading prices…')
+      act(() => { vi.advanceTimersByTime(5000) })
+      expect(screen.getByRole('status')).toHaveTextContent('No prices read.')
+      act(() => { vi.advanceTimersByTime(5000) })
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+      act(() => events.listeners['kiosk-asked']?.({ payload: null }))
+      backend.getKioskView.mockResolvedValue(kioskView({ cells: [tile({ platinum: 9 })] }))
+      await act(async () => {
+        events.listeners['kiosk-updated']?.({ payload: 7 })
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(screen.getByText('9p')).toBeInTheDocument()
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('measures the strip again when its reading changes', async () => {
     let overflowing = true
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => overflowing ? 200 : 120)

@@ -104,6 +104,11 @@ const totalChipStyle: React.CSSProperties = {
   transform: 'translate(-100%, -100%)',
 }
 
+/** How long a hotkey press waits for prices before saying there were none, and how long it says so. */
+const ASK_READING_MS = 5000
+const ASK_FAILED_MS = 5000
+const askedStyle: React.CSSProperties = { left: dx(NOTE_LEFT), top: y(fx(NOTE_TOP + 14)) }
+
 const noteStyle: React.CSSProperties = { left: dx(NOTE_LEFT), top: y(fx(NOTE_TOP)) }
 
 /** An unmastered part in place of its price chip. Installed fonts decide its real width, so the
@@ -170,13 +175,22 @@ export default function KioskOverlay() {
   // pane) still fades within a few ticks.
   const NULL_STREAK_TO_FADE = 3
   const nullStreak = useRef(0)
+  // What came of the player's hotkey: a press that finds nothing has to say so, or it looks like
+  // a key that does nothing.
+  const [asked, setAsked] = useState<'reading' | 'failed' | null>(null)
+  const askedTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     document.documentElement.classList.add('overlay-mode')
     let active = true
     let unlistenUpdated: UnlistenFn | undefined
     let unlistenScroll: UnlistenFn | undefined
+    let unlistenAsked: UnlistenFn | undefined
 
+    const settleAsk = () => {
+      window.clearTimeout(askedTimer.current)
+      setAsked(null)
+    }
     const adoptSession = (session: number | null) => {
       const nextSession = session ?? -1
       if (nextSession === sessionSeen.current) return
@@ -189,6 +203,7 @@ export default function KioskOverlay() {
       setOffset(0)
       setFaded(false)
       setView(null)
+      settleAsk()
     }
     // A published epoch is fetched once; the payload-in-event would race the window still
     // loading, so the event is only a nudge and `get_kiosk_view` is the source of truth.
@@ -222,6 +237,7 @@ export default function KioskOverlay() {
         }
         epochSeen.current = next.epoch
         setView(next)
+        if (next.cells.length > 0) settleAsk()
       } catch { /* transient IPC failure: keep the last anchor standing */ }
     }
 
@@ -252,9 +268,21 @@ export default function KioskOverlay() {
       else stop()
     })
 
+    void listen('kiosk-asked', () => {
+      if (!active) return
+      window.clearTimeout(askedTimer.current)
+      setAsked('reading')
+      askedTimer.current = window.setTimeout(() => {
+        setAsked('failed')
+        askedTimer.current = window.setTimeout(() => setAsked(null), ASK_FAILED_MS)
+      }, ASK_READING_MS)
+    }).then(stop => { if (active) unlistenAsked = stop; else stop() })
+
     void refresh()
     return () => {
       active = false
+      window.clearTimeout(askedTimer.current)
+      unlistenAsked?.()
       unlistenUpdated?.()
       unlistenScroll?.()
       document.documentElement.classList.remove('overlay-mode')
@@ -264,6 +292,10 @@ export default function KioskOverlay() {
   const masteryLive = view?.mastery_status === 'live'
 
   return <main className="kiosk-shell" aria-label="Kiosk overlay">
+    {/* Above the grid pane, so it neither covers a name nor lands in the rows the reader scans. */}
+    {asked && <span className="kiosk-note kiosk-asked" role="status" style={askedStyle}>
+      {asked === 'reading' ? 'Reading prices…' : 'No prices read. Scroll the grid a little, then press the key again'}
+    </span>}
     <div
       className={faded ? 'kiosk-strip kiosk-faded' : 'kiosk-strip'}
       data-testid="kiosk-strip"

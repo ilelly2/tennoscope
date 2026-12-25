@@ -171,6 +171,31 @@ pub fn label_offset(
     pitch: i32,
     band: i32,
 ) -> Option<LocatedLabels> {
+    locate(profile, y0, first_label_top, pitch, band, true)
+}
+
+/// The same answer without the contrast gates: where the labels would be if this pane holds a
+/// grid at all. The gates turn away busy card art, dim pipelines and a filter that leaves one
+/// item, all of which can hold perfectly readable names, so this exists for a caller that lets
+/// the text itself decide whether the guess was right.
+pub fn label_offset_guess(
+    profile: &[f32],
+    y0: i32,
+    first_label_top: i32,
+    pitch: i32,
+    band: i32,
+) -> Option<LocatedLabels> {
+    locate(profile, y0, first_label_top, pitch, band, false)
+}
+
+fn locate(
+    profile: &[f32],
+    y0: i32,
+    first_label_top: i32,
+    pitch: i32,
+    band: i32,
+    gated: bool,
+) -> Option<LocatedLabels> {
     if profile.is_empty() || pitch <= 0 || band <= 0 || band >= pitch {
         return None;
     }
@@ -202,7 +227,10 @@ pub fn label_offset(
     sorted.sort_by(f32::total_cmp);
     let median = sorted[sorted.len() / 2];
     let peak = means.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    if peak < median.max(f32::EPSILON) * MIN_LABEL_CONTRAST || peak < MIN_BAND_MEAN {
+    if peak <= 0.0 {
+        return None;
+    }
+    if gated && (peak < median.max(f32::EPSILON) * MIN_LABEL_CONTRAST || peak < MIN_BAND_MEAN) {
         return None;
     }
     // The phase, by count of decisively-bright rows: integer ties across the containment
