@@ -1,8 +1,8 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
-use app_core::{AppCore, CollectionItemView, MasteryCategoryTotal};
+use app_core::{AppCore, CollectionItemView, MasteryAccountView, MasteryCategoryTotal};
 use local_store::SnapshotMeta;
-use warframe_acquisition::CatalogIndex;
+use warframe_acquisition::{CatalogIndex, MasteryFacts};
 use warframe_domain::{CatalogItem, Category, InventoryEntry, InventorySnapshot, ItemId};
 
 const EXCALIBUR: &str = "/Lotus/Powersuits/Excalibur/Excalibur";
@@ -163,4 +163,36 @@ fn the_checklist_is_unavailable_without_inventory_access() {
     assert!(view.mastery().items().is_empty());
     assert!(view.mastery().totals().is_empty());
     assert_eq!(ids(view.collection().items()), [BRATON]);
+}
+
+/// Ranks, credits and foundry builds come from this run's read alone, and only for what is still
+/// to master: a saved snapshot leaves the page without them rather than guessing.
+#[test]
+fn the_account_carries_this_runs_ranks_credits_and_foundry_builds() {
+    let mut core = synced_core(vec![
+        item(BRATON, "Braton", Category::Weapon, 1),
+        item(LATO, "Lato", Category::Weapon, 1).with_mastered(true),
+    ]);
+    core.set_reads_inventory(true);
+    core.set_mastery_catalog(catalog());
+    let account = |core: &AppCore| core.current_view().unwrap().mastery().account().clone();
+    assert_eq!(account(&core), MasteryAccountView::default());
+
+    let blueprint = "/Lotus/Types/Recipes/Weapons/FurisBlueprint";
+    core.set_mastery_facts(
+        MasteryFacts::from_parts(
+            BTreeMap::from([(BRATON.to_owned(), 72_000), (LATO.to_owned(), 450_000)]),
+            BTreeMap::from([(blueprint.to_owned(), 1)]),
+        )
+        .with_account(Some(14), Some(1_000)),
+    );
+    assert_eq!(
+        account(&core),
+        MasteryAccountView {
+            rank: Some(14),
+            credits: Some(1_000),
+            ranks: BTreeMap::from([(BRATON.to_owned(), 12)]),
+            building: BTreeMap::from([(blueprint.to_owned(), 1)]),
+        }
+    );
 }

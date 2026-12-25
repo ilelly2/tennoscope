@@ -110,11 +110,37 @@ impl<'a> InventoryJsonDecoder<'a> {
 pub struct MasteryFacts {
     xp: BTreeMap<String, u64>,
     pending: BTreeMap<String, u32>,
+    player_rank: Option<u32>,
+    credits: Option<u64>,
 }
 
 impl MasteryFacts {
     pub fn from_parts(xp: BTreeMap<String, u64>, pending: BTreeMap<String, u32>) -> Self {
-        Self { xp, pending }
+        Self {
+            xp,
+            pending,
+            ..Self::default()
+        }
+    }
+
+    /// The account's own mastery rank and credits, where the response carried them.
+    pub fn with_account(mut self, player_rank: Option<u32>, credits: Option<u64>) -> Self {
+        self.player_rank = player_rank;
+        self.credits = credits;
+        self
+    }
+
+    pub const fn player_rank(&self) -> Option<u32> {
+        self.player_rank
+    }
+
+    pub const fn credits(&self) -> Option<u64> {
+        self.credits
+    }
+
+    /// Every recipe waiting in the foundry, by blueprint path, with how many are.
+    pub const fn pending_builds(&self) -> &BTreeMap<String, u32> {
+        &self.pending
     }
 
     /// The affinity the inventory reports for an item, or 0 when it reports none.
@@ -170,6 +196,11 @@ struct RawXpEntry {
 #[serde(rename_all = "PascalCase")]
 struct RawInventory {
     last_inventory_sync: serde_json::Value,
+    /// The account's mastery rank. Raw, like the sections: an odd value costs this alone.
+    #[serde(default)]
+    player_level: serde_json::Value,
+    #[serde(default)]
+    regular_credits: serde_json::Value,
     #[serde(default, deserialize_with = "rows")]
     suits: Vec<serde_json::Value>,
     #[serde(default, deserialize_with = "rows")]
@@ -377,6 +408,11 @@ impl InventoryJsonDecoder<'_> {
             );
             return Err(AcquisitionError::SnapshotInvalid);
         }
+        let player_rank = raw
+            .player_level
+            .as_u64()
+            .and_then(|rank| u32::try_from(rank).ok());
+        let credits = raw.regular_credits.as_u64();
         // Before the `add_*` calls below take the sections.
         let installed = installed_copies(&raw);
         let mut entries = BTreeMap::<String, AccumulatedEntry>::new();
@@ -605,7 +641,8 @@ impl InventoryJsonDecoder<'_> {
         }
         let snapshot = InventorySnapshot::coherent(domain_entries)
             .map_err(|_| AcquisitionError::SnapshotInvalid)?;
-        Ok((snapshot, MasteryFacts::from_parts(affinity, pending)))
+        let facts = MasteryFacts::from_parts(affinity, pending).with_account(player_rank, credits);
+        Ok((snapshot, facts))
     }
 }
 

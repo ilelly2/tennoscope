@@ -16,8 +16,8 @@ use std::{
 };
 
 use warframe_acquisition::{
-    AcquisitionGuide, AcquisitionGuides, CatalogCache, PartRecipes, RecipeCatalogCache,
-    RecipeCatalogSource,
+    AcquisitionGuide, AcquisitionGuides, CatalogCache, MasteryEntry, PartRecipes,
+    RecipeCatalogCache, RecipeCatalogSource,
 };
 
 const GENERATION_FILE: &str = "catalog-generation.json";
@@ -55,6 +55,18 @@ impl GuideCache {
     ) -> Result<Option<AcquisitionGuide>, String> {
         let guides = self.guides(catalog_dir, recipes, now_unix)?;
         Ok(guides.get(id).cloned())
+    }
+
+    /// Every masterable item at once, trimmed to what the Mastery page lists and filters by.
+    pub(crate) fn mastery_entries(
+        &self,
+        catalog_dir: &Path,
+        recipes: &dyn RecipeCatalogSource,
+        now_unix: u64,
+    ) -> Result<Vec<MasteryEntry>, String> {
+        Ok(self
+            .guides(catalog_dir, recipes, now_unix)?
+            .mastery_entries())
     }
 
     fn guides(
@@ -224,6 +236,17 @@ mod tests {
                     .unwrap()
             ),
             [("Ferrite".to_owned(), 1000)]
+        );
+        // The Mastery page's list carries the same recipe, and the blueprint the part is held as.
+        let entries = cache
+            .mastery_entries(dir.path(), &online, 1_000 + RECIPE_RETRY_SECS)
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        let chassis = &entries[0].components[0];
+        assert_eq!(chassis.recipe[0].count, 1000);
+        assert_eq!(
+            chassis.blueprint.as_deref(),
+            Some("/Lotus/Types/Recipes/WarframeRecipes/TestChassisBlueprint")
         );
         // The stored recipes then answer without another fetch.
         let fresh = GuideCache::default();

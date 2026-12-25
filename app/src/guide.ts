@@ -1,4 +1,4 @@
-import type { AcquisitionGuide, GuideDrop, GuidePart } from './backend'
+import type { AcquisitionGuide, GuideDrop, GuidePart, MasteryPart } from './backend'
 import { familyGuide } from './families'
 
 export { familyGuide } from './families'
@@ -35,19 +35,31 @@ function morePlaces(shown: number, total: number, noun = 'place'): string {
   return more > 0 ? `, and ${more} more ${noun}${more === 1 ? '' : 's'}` : ''
 }
 
+/** The drop tables list a vendor's stock too, as a certain drop from "Vendor (Seller), Rank". */
+function vendorListing(drop: GuideDrop): boolean {
+  return drop.chance === 100 && !drop.location.includes('/') && drop.location.includes(',')
+}
+
+/** The drop table in a line or two, leaving out a vendor that `known` already names. */
+function dropSources({ drops, relics }: Pick<GuidePart, 'drops' | 'relics'>, known: readonly string[]): string[] {
+  if (relics && drops.total > 0) {
+    return [`Void Relics: ${drops.top.map(drop => drop.location.replace(/ Relic$/, '')).join(', ')}${morePlaces(drops.top.length, drops.total, 'relic')}`]
+  }
+  const vendors = drops.top.filter(vendorListing)
+  const lines = vendors
+    .filter(drop => !known.some(line => line.includes(drop.location.split(/ \(|, /)[0])))
+    .map(drop => `Sold by ${drop.location}`)
+  const best = drops.top.find(drop => !vendorListing(drop))
+  if (best) lines.push(`Drops: ${best.location}${best.chance !== null ? ` (${best.chance}%)` : ''}${morePlaces(1, drops.total - vendors.length)}`)
+  return lines
+}
+
 /** Where the blueprint comes from, one line per way to get it. */
 export function blueprintSources(guide: AcquisitionGuide): string[] {
-  const lines: string[] = []
+  const lines: string[] = [...guide.sources]
   const blueprint = guide.components.find(part => part.kind === 'blueprint')
   if (guide.blueprint_credits) lines.push(`Market: ${formatNumber(guide.blueprint_credits)} credits`)
-  if (blueprint && blueprint.drops.total > 0) {
-    if (blueprint.relics) {
-      lines.push(`Void Relics: ${blueprint.drops.top.map(drop => drop.location.replace(/ Relic$/, '')).join(', ')}${morePlaces(blueprint.drops.top.length, blueprint.drops.total, 'relic')}`)
-    } else {
-      const best = blueprint.drops.top[0]
-      lines.push(`Drops: ${best.location}${best.chance !== null ? ` (${best.chance}%)` : ''}${morePlaces(1, blueprint.drops.total)}`)
-    }
-  }
+  if (blueprint) lines.push(...dropSources(blueprint, lines))
   if (guide.drops.total > 0) {
     const best = guide.drops.top[0]
     lines.push(`Drops built: ${best.location}${best.chance !== null ? ` (${best.chance}%)` : ''}${morePlaces(1, guide.drops.total)}`)
@@ -81,15 +93,29 @@ export function heldCounts(items: readonly { id: string; quantity: number }[]): 
   return held
 }
 
-/** Copies held of a part: a Warframe part may be held as its built component or its blueprint. */
-export function heldOf(part: { path: string }, held: ReadonlyMap<string, number>): { built: number; blueprints: number } {
-  const blueprintPath = part.path.endsWith('Component') ? `${part.path.slice(0, -'Component'.length)}Blueprint` : null
-  return { built: held.get(part.path) ?? 0, blueprints: blueprintPath ? held.get(blueprintPath) ?? 0 : 0 }
+/** Where a part comes from, one line per way: a lab, a quest or a vendor first, then drops. */
+export function partSources(part: Pick<GuidePart, 'sources' | 'source' | 'drops' | 'relics'>): string[] {
+  const lines = [...part.sources]
+  if (part.source) lines.push(part.source)
+  return [...lines, ...dropSources(part, lines)]
+}
+
+/** Builds waiting in the foundry, by blueprint path. */
+export type Building = Readonly<Record<string, number>>
+
+/** Copies held of a part: a part the foundry builds may be held built, as its blueprint, or sit in the foundry. */
+export function heldOf(part: { path: string; blueprint: string | null }, held: ReadonlyMap<string, number>, building: Building = {}): { built: number; blueprints: number; building: number } {
+  return {
+    built: held.get(part.path) ?? 0,
+    blueprints: part.blueprint ? held.get(part.blueprint) ?? 0 : 0,
+    building: part.blueprint ? building[part.blueprint] ?? 0 : 0,
+  }
 }
 
 export interface ChecklistLine {
   path: string
   name: string
+  image_url: string | null
   kind: GuidePart['kind']
   need: number
   have: number
@@ -107,32 +133,33 @@ export interface Checklist {
 
 /**
  * Everything building the item takes, against what the last inventory read held. A part already
- * built does not count what its own blueprint would have taken; a part held only as a blueprint
- * counts as the part, but its resources are still needed.
+ * built, or already in the foundry, does not count what its own blueprint would have taken; a part
+ * held only as a blueprint counts as the part, but its resources are still needed.
  */
-export function resourceChecklist(guide: AcquisitionGuide, held: ReadonlyMap<string, number>): Checklist {
+export function resourceChecklist(guide: Pick<AcquisitionGuide, 'image_url' | 'build'> & { components: readonly MasteryPart[] }, held: ReadonlyMap<string, number>, building: Building = {}): Checklist {
   const lines: ChecklistLine[] = []
   const resources = new Map<string, ChecklistLine>()
-  const addResource = (path: string, name: string, count: number) => {
+  const addResource = ({ path, name, image_url }: { path: string; name: string; image_url: string | null }, count: number) => {
     const seen = resources.get(path)
     if (seen) seen.need += count
-    else resources.set(path, { path, name, kind: 'resource', need: count, have: held.get(path) ?? 0 })
+    else resources.set(path, { path, name, image_url, kind: 'resource', need: count, have: held.get(path) ?? 0 })
   }
   let credits = guide.build?.credits ?? 0
   for (const part of guide.components) {
     if (part.kind === 'resource') continue
-    const have = heldOf(part, held)
-    lines.push({ path: part.path, name: part.name, kind: part.kind, need: part.count, have: have.built + have.blueprints })
+    const have = heldOf(part, held, building)
+    lines.push({ path: part.path, name: part.name, image_url: part.kind === 'blueprint' ? guide.image_url : part.image_url, kind: part.kind, need: part.count, have: have.built + have.blueprints + have.building })
   }
   for (const part of guide.components) {
-    if (part.kind === 'resource') addResource(part.path, part.name, part.count)
+    if (part.kind === 'resource') addResource(part, part.count)
   }
   for (const part of guide.components) {
     if (part.kind !== 'part' || !part.recipe.length) continue
-    const builds = Math.ceil(Math.max(0, part.count - heldOf(part, held).built) / (part.build?.quantity ?? 1))
+    const have = heldOf(part, held, building)
+    const builds = Math.ceil(Math.max(0, part.count - have.built - have.building) / (part.build?.quantity ?? 1))
     if (!builds) continue
     credits += (part.build?.credits ?? 0) * builds
-    for (const line of part.recipe) addResource(line.path, line.name, line.count * builds)
+    for (const line of part.recipe) addResource(line, line.count * builds)
   }
   lines.push(...resources.values())
   const missing = lines.filter(line => line.have < line.need).length

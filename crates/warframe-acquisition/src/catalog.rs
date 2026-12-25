@@ -215,7 +215,7 @@ impl CatalogIndex {
                     name: validated_name(&item.name)?,
                     category,
                     masterable: item.masterable && category.is_some_and(is_equipment),
-                    max_rank: catalog_max_rank(&item.name),
+                    max_rank: equipment_max_rank(&item.name, item.max_level_cap),
                     fusion_limit: believable_fusion_limit(item.fusion_limit),
                     image_name: validated_image_name(item.image_name.as_deref())?,
                     ducats: item.ducats.unwrap_or(0),
@@ -539,6 +539,9 @@ struct WfcdItem {
     /// The mod's own rank ceiling. Not `masterable` equipment's level cap.
     #[serde(default)]
     fusion_limit: Option<u32>,
+    /// Published only for equipment that ranks past 30.
+    #[serde(default)]
+    max_level_cap: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -637,6 +640,24 @@ const HIGHEST_REAL_FUSION_LIMIT: u32 = 10;
 /// ceiling is unknown, which is the truth and is what the pricing rule needs to hear.
 fn believable_fusion_limit(published: Option<u32>) -> Option<u32> {
     published.filter(|limit| *limit <= HIGHEST_REAL_FUSION_LIMIT)
+}
+
+/// The rank an item's mastery stops at. WFCD publishes a cap for the weapons that pass 30; the
+/// name rule covers the Necramechs, which it does not.
+pub(crate) fn equipment_max_rank(name: &str, published: Option<u32>) -> u32 {
+    published
+        .filter(|cap| (30..=40).contains(cap))
+        .unwrap_or_else(|| catalog_max_rank(name))
+}
+
+/// Where the community CDN serves an item's picture, for a file name that is safe to put in a URL.
+pub fn item_image_url(image_name: &str) -> Option<String> {
+    validated_image_name(Some(image_name))
+        .ok()
+        .flatten()
+        .map(|name| {
+            format!("https://raw.githubusercontent.com/WFCD/warframe-items/master/data/img/{name}")
+        })
 }
 
 fn catalog_max_rank(name: &str) -> u32 {

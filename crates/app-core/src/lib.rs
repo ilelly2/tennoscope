@@ -2,8 +2,7 @@
 
 mod fake_session;
 
-use std::path::Path;
-use std::sync::Arc;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use local_store::{SnapshotMeta, SqliteStore, StoreError};
 use serde::Serialize;
@@ -11,7 +10,7 @@ use thiserror::Error;
 use warframe_acquisition::{
     AcquisitionError, AcquisitionFailure, AcquisitionResult, AcquisitionStage, CatalogIndex,
     CatalogLoadSource, DucatTable, Holdings, MarketPriceCache, MasteryEvidence, MasteryFacts,
-    MasteryLedger, PriceTable, StageState,
+    MasteryLedger, PriceTable, StageState, item_image_url, mastery_rank,
 };
 use warframe_domain::{
     CatalogItem, Category, Collection, DomainError, InventoryEntry, InventorySnapshot,
@@ -438,6 +437,8 @@ impl AppCore {
         let mut counts = [(0usize, 0usize); CATEGORIES.len()];
         let mut held = Vec::new();
         let mut items = Vec::new();
+        let facts = self.mastery_facts.as_ref();
+        let mut ranks = BTreeMap::new();
         for entry in collection.entries() {
             let path = entry.item.id.catalog_path();
             // Masterable implies an equipment category at parse time, so a `None` here is a row
@@ -454,6 +455,15 @@ impl AppCore {
             if entry.mastered {
                 counts[index].0 += 1;
             } else {
+                let rank = facts
+                    .zip(catalog.resolve(path))
+                    .and_then(|(facts, metadata)| {
+                        mastery_rank(CATEGORIES[index], facts.xp(path), metadata.max_rank())
+                    })
+                    .unwrap_or(0);
+                if rank > 0 {
+                    ranks.insert(path.to_owned(), rank);
+                }
                 items.push(CollectionItemView::from(entry));
             }
         }
@@ -476,6 +486,14 @@ impl AppCore {
                     total,
                 })
                 .collect(),
+            account: MasteryAccountView {
+                rank: facts.and_then(MasteryFacts::player_rank),
+                credits: facts.and_then(MasteryFacts::credits),
+                ranks,
+                building: facts
+                    .map(|facts| facts.pending_builds().clone())
+                    .unwrap_or_default(),
+            },
         })
     }
 
@@ -889,6 +907,19 @@ pub struct MasteryChecklistView {
     available: bool,
     items: Vec<CollectionItemView>,
     totals: Vec<MasteryCategoryTotal>,
+    account: MasteryAccountView,
+}
+
+/// What this run's inventory read says about the account beyond its holdings. Empty until one has
+/// succeeded: a saved snapshot keeps none of it.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct MasteryAccountView {
+    pub rank: Option<u32>,
+    pub credits: Option<u64>,
+    /// Ranks already earned on unmastered equipment, by catalogue path. Absent means none.
+    pub ranks: BTreeMap<String, u32>,
+    /// Builds waiting in the foundry, by blueprint path.
+    pub building: BTreeMap<String, u32>,
 }
 
 impl MasteryChecklistView {
@@ -897,6 +928,7 @@ impl MasteryChecklistView {
             available: false,
             items: Vec::new(),
             totals: Vec::new(),
+            account: MasteryAccountView::default(),
         }
     }
 
@@ -910,6 +942,10 @@ impl MasteryChecklistView {
 
     pub fn totals(&self) -> &[MasteryCategoryTotal] {
         &self.totals
+    }
+
+    pub fn account(&self) -> &MasteryAccountView {
+        &self.account
     }
 }
 
@@ -1092,11 +1128,7 @@ impl From<&warframe_domain::InventoryEntry> for CollectionItemView {
             category: entry.item.category,
             quantity: entry.quantity,
             mastered: entry.mastered,
-            image_url: entry.item.image_name.as_ref().map(|name| {
-                format!(
-                    "https://raw.githubusercontent.com/WFCD/warframe-items/master/data/img/{name}"
-                )
-            }),
+            image_url: entry.item.image_name.as_deref().and_then(item_image_url),
             platinum: None,
             platinum_ceiling: None,
             ducats: None,

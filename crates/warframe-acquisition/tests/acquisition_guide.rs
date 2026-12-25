@@ -3,7 +3,7 @@ use std::fs;
 use tempfile::tempdir;
 use warframe_acquisition::{
     AcquisitionGuides, CatalogCache, CatalogCacheError, CatalogFetch, CatalogSource, GuideDrop,
-    GuidePartKind,
+    GuidePartKind, ItemClass,
 };
 
 /// A trimmed WFCD aggregate: a Market frame with dropped parts, a Prime frame with relic parts,
@@ -105,7 +105,12 @@ fn a_market_frame_guide_carries_its_costs_build_and_dropped_parts() {
 
     assert_eq!(nekros.name, "Nekros");
     assert_eq!(nekros.mastery_rank, 0);
-    assert_eq!(nekros.blueprint_credits, Some(100_000));
+    // The bundled table names the shop, so WFCD's bare price is not repeated beside it.
+    assert_eq!(
+        nekros.sources,
+        ["In-game Market: blueprint for 100,000 credits"]
+    );
+    assert_eq!(nekros.blueprint_credits, None);
     assert_eq!(nekros.platinum, Some(375));
     let build = nekros.build.expect("Nekros is built in the foundry");
     assert_eq!(
@@ -287,6 +292,73 @@ fn a_weapon_built_from_another_names_it_as_an_item() {
     assert_eq!(akbronco.components[0].name, "Bronco Prime");
     assert_eq!(akbronco.components[0].count, 2);
     assert_eq!(akbronco.components[0].kind, GuidePartKind::Ingredient);
+}
+
+/// What the Mastery page sorts, filters and draws by, for every item in one call.
+#[test]
+fn mastery_entries_carry_class_points_icons_and_what_a_build_takes() {
+    let guides = AcquisitionGuides::from_wfcd_json(
+        br#"[
+          {"uniqueName":"/Lotus/Powersuits/A/A","name":"Ay","type":"Warframe","category":"Warframes","productCategory":"Suits","masterable":true,"imageName":"ay.png",
+           "components":[
+             {"uniqueName":"/Lotus/Types/Recipes/WarframeRecipes/AyBlueprint","name":"Blueprint","itemCount":1,"imageName":"blueprint.png"},
+             {"uniqueName":"/Lotus/Types/Items/MiscItems/Forma","name":"Forma","itemCount":2}]},
+          {"uniqueName":"/Lotus/Powersuits/A/APrime","name":"Ay Prime","type":"Warframe","category":"Warframes","productCategory":"Suits","masterable":true},
+          {"uniqueName":"/Lotus/Powersuits/M/Mech","name":"Voidrig","type":"Necramech","category":"Warframes","productCategory":"MechSuits","masterable":true},
+          {"uniqueName":"/Lotus/Weapons/S/Beam","name":"Artax","type":"Companion Weapon","category":"Primary","productCategory":"SentinelWeapons","masterable":true},
+          {"uniqueName":"/Lotus/Weapons/K/Gun","name":"Dual Coda Torxica","type":"Pistol","category":"Secondary","productCategory":"Pistols","masterable":true,"maxLevelCap":40},
+          {"uniqueName":"/Lotus/Weapons/K/Chamber","name":"Gaze","type":"Kitgun Component","category":"Misc","productCategory":"Pistols","masterable":true},
+          {"uniqueName":"/Lotus/Types/V/Board","name":"Runway","type":"K-Drive Component","category":"Misc","productCategory":"Pistols","masterable":true},
+          {"uniqueName":"/Lotus/Types/Items/MiscItems/Forma","name":"Forma","type":"Misc","category":"Misc","imageName":"forma.png"}
+        ]"#,
+    )
+    .unwrap();
+    let entries = guides.mastery_entries();
+    let of = |name: &str| entries.iter().find(|entry| entry.name == name).unwrap();
+    let kind = |name: &str| {
+        let entry = of(name);
+        (entry.class, entry.rank_points, entry.max_rank, entry.prime)
+    };
+    assert_eq!(kind("Ay"), (ItemClass::Frame, 200, 30, false));
+    assert_eq!(kind("Ay Prime"), (ItemClass::Frame, 200, 30, true));
+    assert_eq!(kind("Voidrig"), (ItemClass::Vehicle, 200, 40, false));
+    assert_eq!(kind("Artax"), (ItemClass::Companion, 100, 30, false));
+    assert_eq!(
+        kind("Dual Coda Torxica"),
+        (ItemClass::Secondary, 100, 40, false)
+    );
+    assert_eq!(kind("Gaze"), (ItemClass::Secondary, 100, 30, false));
+    assert_eq!(kind("Runway"), (ItemClass::Vehicle, 200, 30, false));
+
+    let icon = |name: &str| {
+        Some(format!(
+            "https://raw.githubusercontent.com/WFCD/warframe-items/master/data/img/{name}"
+        ))
+    };
+    let ay = of("Ay");
+    assert_eq!(ay.image_url, icon("ay.png"));
+    assert_eq!(ay.components[0].image_url, icon("blueprint.png"));
+    // The recipe names no picture for Forma, so its own record's is used.
+    assert_eq!(ay.components[1].image_url, icon("forma.png"));
+    assert_eq!(ay.components[1].count, 2);
+}
+
+#[test]
+fn a_part_says_which_lab_or_quest_its_blueprint_comes_from() {
+    let guides = AcquisitionGuides::from_wfcd_json(
+        br#"[{"uniqueName":"/Lotus/Powersuits/Volt/Volt","name":"Volt","type":"Warframe","category":"Warframes","masterable":true,"bpCost":35000,
+          "components":[{"uniqueName":"/Lotus/Types/Recipes/WarframeRecipes/VOLTChassisComponent","name":"Chassis","itemCount":1}]}]"#,
+    )
+    .unwrap();
+    let volt = guides.get("/Lotus/Powersuits/Volt/Volt").unwrap();
+    // WFCD's price for Clan research is what a copy costs in the Dojo, not a Market price.
+    assert_eq!(volt.blueprint_credits, None);
+    assert!(volt.sources[0].starts_with("Clan Dojo: Tenno Lab"));
+    assert!(volt.components[0].sources[0].starts_with("Clan Dojo: Tenno Lab"));
+    assert_eq!(
+        volt.components[0].blueprint.as_deref(),
+        Some("/Lotus/Types/Recipes/WarframeRecipes/VOLTChassisBlueprint")
+    );
 }
 
 #[test]

@@ -517,6 +517,27 @@ fn decoding_with_facts_keeps_affinity_and_pending_builds() {
 }
 
 #[test]
+fn the_facts_carry_the_accounts_rank_and_credits_when_they_are_numbers() {
+    let mut payload: serde_json::Value = serde_json::from_slice(&complete_payload()).unwrap();
+    payload["PlayerLevel"] = 14.into();
+    payload["RegularCredits"] = 1_250_000.into();
+    let facts = |payload: &serde_json::Value| {
+        InventoryJsonDecoder::default()
+            .decode_with_facts(&serde_json::to_vec(payload).unwrap())
+            .expect("decodes")
+            .1
+    };
+    assert_eq!(facts(&payload).player_rank(), Some(14));
+    assert_eq!(facts(&payload).credits(), Some(1_250_000));
+
+    // A shape this does not read costs that figure alone, not the snapshot.
+    payload["PlayerLevel"] = "fourteen".into();
+    payload["RegularCredits"] = serde_json::Value::Null;
+    assert_eq!(facts(&payload).player_rank(), None);
+    assert_eq!(facts(&payload).credits(), None);
+}
+
+#[test]
 fn mastery_rank_follows_the_affinity_curve_and_caps_at_max_rank() {
     assert_eq!(mastery_rank(Category::Weapon, 0, 30), Some(0));
     assert_eq!(mastery_rank(Category::Weapon, 449_999, 30), Some(29));

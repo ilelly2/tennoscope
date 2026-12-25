@@ -10,12 +10,19 @@ vi.mock('@tauri-apps/plugin-opener', () => opener)
 import { GuideHoverCard, GuidePage } from './AcquisitionGuide'
 import { resetGuideCacheForTests } from './guideCache'
 import type { AcquisitionGuide } from './backend'
+import type { Holdings } from './mastery'
 import capabilities from '../src-tauri/capabilities/default.json'
 
 const none = { top: [], total: 0 }
 const lanka: AcquisitionGuide = {
   path: '/Lotus/Weapons/ClanTech/Energy/Railgun',
   name: 'Lanka',
+  image_url: 'lanka.png',
+  class: 'primary',
+  prime: false,
+  max_rank: 30,
+  rank_points: 100,
+  sources: [],
   about: 'The Lanka fires a high velocity projectile.',
   mastery_rank: 10,
   blueprint_credits: 15000,
@@ -25,37 +32,37 @@ const lanka: AcquisitionGuide = {
   vaulted: false,
   wiki_url: 'https://wiki.warframe.com/w/Lanka',
   components: [
-    { path: '/bp', name: 'Blueprint', count: 1, kind: 'blueprint', source: null, drops: none, relics: false, recipe: [], build: null },
+    { path: '/bp', name: 'Blueprint', image_url: null, blueprint: null, sources: [], count: 1, kind: 'blueprint', source: null, drops: none, relics: false, recipe: [], build: null },
     {
-      path: '/Lotus/Types/Items/MiscItems/AlloyPlate', name: 'Alloy Plate', count: 600, kind: 'resource',
+      path: '/Lotus/Types/Items/MiscItems/AlloyPlate', name: 'Alloy Plate', image_url: null, blueprint: null, sources: [], count: 600, kind: 'resource',
       source: 'Location: Venus, Phobos, Ceres.', relics: false, recipe: [], build: null,
       drops: { top: [{ location: 'Mars/Gradivus (Caches), Rotation B', chance: 12.65, rarity: 'Uncommon' }], total: 13 },
     },
     {
-      path: '/Lotus/Types/Items/Research/EnergyComponent', name: 'Fieldron', count: 5, kind: 'resource',
+      path: '/Lotus/Types/Items/Research/EnergyComponent', name: 'Fieldron', image_url: null, blueprint: null, sources: [], count: 5, kind: 'resource',
       source: 'Location: Clan Research (Energy Lab in the Dojo)', relics: false, drops: none,
       build: { credits: 15000, seconds: 43200, quantity: 1 },
-      recipe: [{ path: '/Lotus/Types/Items/Research/EnergyFragment', name: 'Fieldron Sample', count: 10, source: 'Location: Venus, Mars' }],
+      recipe: [{ path: '/Lotus/Types/Items/Research/EnergyFragment', name: 'Fieldron Sample', image_url: null, count: 10, source: 'Location: Venus, Mars' }],
     },
-    { path: '/Lotus/Weapons/Tenno/Bo', name: 'Bo', count: 1, kind: 'ingredient', source: null, drops: none, relics: false, recipe: [], build: null },
+    { path: '/Lotus/Weapons/Tenno/Bo', name: 'Bo', image_url: null, blueprint: null, sources: [], count: 1, kind: 'ingredient', source: null, drops: none, relics: false, recipe: [], build: null },
   ],
 }
 
 const ash: AcquisitionGuide = {
-  path: '/Lotus/Powersuits/Ninja/Ninja', name: 'Ash', about: null, mastery_rank: 0, blueprint_credits: 35000, platinum: null,
+  path: '/Lotus/Powersuits/Ninja/Ninja', name: 'Ash', image_url: 'ash.png', class: 'frame', prime: false, about: null, mastery_rank: 0, max_rank: 30, rank_points: 200, sources: [], blueprint_credits: 35000, platinum: null,
   build: { credits: 25000, seconds: 259200, quantity: 1 }, drops: none, vaulted: false, wiki_url: null,
   components: [
-    { path: '/Lotus/Types/Recipes/WarframeRecipes/AshBlueprint', name: 'Blueprint', count: 1, kind: 'blueprint', source: null, drops: none, relics: false, recipe: [], build: null },
+    { path: '/Lotus/Types/Recipes/WarframeRecipes/AshBlueprint', name: 'Blueprint', image_url: null, blueprint: null, sources: [], count: 1, kind: 'blueprint', source: null, drops: none, relics: false, recipe: [], build: null },
     {
-      path: '/Lotus/Types/Recipes/WarframeRecipes/AshChassisComponent', name: 'Chassis', count: 1, kind: 'part', source: null, relics: false,
+      path: '/Lotus/Types/Recipes/WarframeRecipes/AshChassisComponent', name: 'Chassis', image_url: 'chassis.png', blueprint: '/Lotus/Types/Recipes/WarframeRecipes/AshChassisBlueprint', sources: [], count: 1, kind: 'part', source: null, relics: false,
       drops: { top: [{ location: 'Earth/Grineer Shipyard (Assassination)', chance: 38.72, rarity: 'Common' }], total: 1 },
       build: { credits: 15000, seconds: 43200, quantity: 1 },
       recipe: [
-        { path: '/Lotus/Types/Items/MiscItems/Morphic', name: 'Morphics', count: 1, source: 'Location: Mars, Phobos' },
-        { path: '/Lotus/Types/Items/MiscItems/Ferrite', name: 'Ferrite', count: 1000, source: null },
+        { path: '/Lotus/Types/Items/MiscItems/Morphic', name: 'Morphics', image_url: null, count: 1, source: 'Location: Mars, Phobos' },
+        { path: '/Lotus/Types/Items/MiscItems/Ferrite', name: 'Ferrite', image_url: null, count: 1000, source: null },
       ],
     },
-    { path: '/Lotus/Types/Items/MiscItems/OrokinCell', name: 'Orokin Cell', count: 1, kind: 'resource', source: null, drops: none, relics: false, recipe: [], build: null },
+    { path: '/Lotus/Types/Items/MiscItems/OrokinCell', name: 'Orokin Cell', image_url: null, blueprint: null, sources: [], count: 1, kind: 'resource', source: null, drops: none, relics: false, recipe: [], build: null },
   ],
 }
 
@@ -114,12 +121,49 @@ describe('GuideHoverCard readiness', () => {
 })
 
 describe('GuidePage', () => {
-  function renderPage(held = new Map<string, number>(), id = lanka.path, name = 'Lanka') {
+  const list = { paths: [] as string[], toggle: vi.fn() }
+  function renderPage(held = new Map<string, number>(), id = lanka.path, name = 'Lanka', more: Partial<Holdings> = {}) {
+    const holdings: Holdings = { held, mastered: new Set(), account: { rank: null, credits: null, ranks: {}, building: {} }, ...more }
     const onBack = vi.fn()
     const onOpen = vi.fn()
-    render(<GuidePage id={id} name={name} held={held} onBack={onBack} onOpen={onOpen}/>)
+    render(<GuidePage id={id} name={name} holdings={holdings} list={list} onBack={onBack} onOpen={onOpen}/>)
     return { onBack, onOpen }
   }
+
+  it('walks through what to do next, with where the first missing thing comes from', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue({ ...ash, sources: ['In-game Market: blueprint for 35,000 credits'], blueprint_credits: null })
+    renderPage(new Map([['/Lotus/Types/Recipes/WarframeRecipes/AshChassisBlueprint', 1]]), ash.path, 'Ash')
+    const region = await screen.findByRole('region', { name: 'What to do next' })
+    const steps = within(region).getAllByRole('listitem')
+    expect(steps[0]).toHaveAttribute('aria-current', 'step')
+    expect(steps[0]).toHaveTextContent('Get the Ash blueprint')
+    expect(steps[0]).toHaveTextContent('In-game Market: blueprint for 35,000 credits')
+    expect(steps[1]).toHaveTextContent('Build the Chassis in the foundry')
+    expect(steps[1]).toHaveTextContent('Still short: 1 more Morphics, 1,000 more Ferrite')
+    expect(steps.filter(step => step.hasAttribute('aria-current'))).toHaveLength(1)
+  })
+
+  it('says an item is mastered and leaves nothing to do', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue(ash)
+    renderPage(new Map(), ash.path, 'Ash', { mastered: new Set([ash.path]) })
+    const region = await screen.findByRole('region', { name: 'Mastered' })
+    expect(within(region).queryAllByRole('listitem')).toHaveLength(0)
+    expect(screen.getByText('Not owned')).toBeInTheDocument()
+  })
+
+  it('names the lab a part is researched in', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue({ ...ash, components: ash.components.map(part => part.name === 'Chassis' ? { ...part, sources: ['Clan Dojo: Tenno Lab research'] } : part) })
+    renderPage(new Map(), ash.path, 'Ash')
+    const chassis = await screen.findByRole('listitem', { name: 'Chassis' })
+    expect(chassis).toHaveTextContent('Blueprint fromClan Dojo: Tenno Lab research')
+  })
+
+  it('adds the item to the checklist', async () => {
+    backend.getAcquisitionGuide.mockResolvedValue(ash)
+    renderPage(new Map(), ash.path, 'Ash')
+    await userEvent.click(await screen.findByRole('button', { name: 'Add to my checklist' }))
+    expect(list.toggle).toHaveBeenCalledWith(ash.path)
+  })
 
   it('checks every resource the item and its parts take against what is held', async () => {
     backend.getAcquisitionGuide.mockResolvedValue(ash)

@@ -788,6 +788,37 @@ async fn get_acquisition_guide(
     state: State<'_, SharedRuntime>,
     id: String,
 ) -> Result<Option<warframe_acquisition::AcquisitionGuide>, String> {
+    read_guides(app, state, move |cache, dir, recipes, now| {
+        cache.guide(dir, &id, recipes, now)
+    })
+    .await
+}
+
+/// Every masterable item with what building it takes, for the Mastery page.
+#[tauri::command]
+async fn get_mastery_catalog(
+    app: AppHandle,
+    state: State<'_, SharedRuntime>,
+) -> Result<Vec<warframe_acquisition::MasteryEntry>, String> {
+    read_guides(app, state, |cache, dir, recipes, now| {
+        cache.mastery_entries(dir, recipes, now)
+    })
+    .await
+}
+
+/// Runs one read of the guide cache off the UI thread: the first one parses the whole catalog.
+async fn read_guides<T: Send + 'static>(
+    app: AppHandle,
+    state: State<'_, SharedRuntime>,
+    read: impl FnOnce(
+        &acquisition_guide::GuideCache,
+        &Path,
+        &warframe_acquisition::DeRecipesHttp,
+        u64,
+    ) -> Result<T, String>
+    + Send
+    + 'static,
+) -> Result<T, String> {
     let catalog_dir = state
         .lock()
         .map_err(|_| "application state is unavailable".to_owned())?
@@ -799,8 +830,12 @@ async fn get_acquisition_guide(
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
-        app.state::<acquisition_guide::GuideCache>()
-            .guide(&catalog_dir, &id, &recipes, now_unix)
+        read(
+            &app.state::<acquisition_guide::GuideCache>(),
+            &catalog_dir,
+            &recipes,
+            now_unix,
+        )
     })
     .await
     .map_err(|_| "guide task failed".to_owned())?
@@ -2363,6 +2398,7 @@ pub fn run() {
             get_setup_status,
             get_preferences,
             get_acquisition_guide,
+            get_mastery_catalog,
             set_mastery_marks,
             set_kiosk_hotkey,
             set_access_mode,

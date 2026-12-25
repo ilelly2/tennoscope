@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { AcquisitionGuide, GuidePart } from './backend'
-import { blueprintSources, catalogPath, dropLine, familyGuide, formatDuration, heldCounts, needsLine, resourceChecklist } from './guide'
+import { blueprintSources, catalogPath, dropLine, familyGuide, formatDuration, heldCounts, needsLine, partSources, resourceChecklist } from './guide'
 
 const none = { top: [], total: 0 }
 function part(overrides: Partial<GuidePart>): GuidePart {
-  return { path: '/p', name: 'Part', count: 1, kind: 'part', source: null, drops: none, relics: false, recipe: [], build: null, ...overrides }
+  return { path: '/p', name: 'Part', image_url: null, count: 1, kind: 'part', blueprint: null, sources: [], source: null, drops: none, relics: false, recipe: [], build: null, ...overrides }
 }
 function guide(overrides: Partial<AcquisitionGuide>): AcquisitionGuide {
   return {
-    path: '/Lotus/Item', name: 'Item', about: null, mastery_rank: 0, blueprint_credits: null, platinum: null,
+    path: '/Lotus/Item', name: 'Item', image_url: null, class: 'primary', prime: false, about: null, mastery_rank: 0, max_rank: 30, rank_points: 100, sources: [], blueprint_credits: null, platinum: null,
     build: null, drops: none, components: [], vaulted: false, wiki_url: null, ...overrides,
   }
 }
@@ -29,6 +29,11 @@ describe('blueprintSources', () => {
   it('names the Market price of a bought blueprint, and the built price beside it', () => {
     expect(blueprintSources(guide({ blueprint_credits: 100000, platinum: 375, components: [part({ name: 'Blueprint', kind: 'blueprint' })] })))
       .toEqual(['Market: 100,000 credits', 'Or buy it built: 375 platinum'])
+  })
+
+  it('starts with the lab, quest or vendor it is known to come from', () => {
+    expect(blueprintSources(guide({ sources: ['Clan Dojo: Energy Lab research'], platinum: 225 })))
+      .toEqual(['Clan Dojo: Energy Lab research', 'Or buy it built: 225 platinum'])
   })
 
   it('names the best place a dropped blueprint drops', () => {
@@ -53,6 +58,25 @@ describe('blueprintSources', () => {
 
   it('names the family way to get an item the catalog has no source for', () => {
     expect(blueprintSources(guide({ name: 'Kuva Bramma' }))).toEqual(['Vanquish a Kuva Lich carrying it.'])
+  })
+})
+
+describe('partSources', () => {
+  it('says where a part comes from, a known seller before its drops', () => {
+    const drops = { top: [{ location: 'Deimos/Magnacidium, Rotation C', chance: 11, rarity: 'Rare' }], total: 3 }
+    expect(partSources(part({ sources: ['Mother in the Necralisk'], drops })))
+      .toEqual(['Mother in the Necralisk', 'Drops: Deimos/Magnacidium, Rotation C (11%), and 2 more places'])
+    const relics = { top: [{ location: 'Axi N3 Relic', chance: null, rarity: 'Uncommon' }], total: 4 }
+    expect(partSources(part({ drops: relics, relics: true }))).toEqual(['Void Relics: Axi N3, and 3 more relics'])
+    expect(partSources(part({}))).toEqual([])
+  })
+
+  it('reads a vendor in the drop table as a vendor, once', () => {
+    const drops = { top: [{ location: 'Vox Solaris, Hand', chance: 100, rarity: 'Common' }], total: 1 }
+    expect(partSources(part({ drops }))).toEqual(['Sold by Vox Solaris, Hand'])
+    expect(partSources(part({ sources: ['Little Duck of Vox Solaris in Fortuna, for 5,000 standing'], drops }))).toEqual(['Little Duck of Vox Solaris in Fortuna, for 5,000 standing'])
+    const assured = { top: [{ location: 'Lua/Circulus (Survival), Rotation A', chance: 100, rarity: 'Common' }], total: 1 }
+    expect(partSources(part({ drops: assured }))).toEqual(['Drops: Lua/Circulus (Survival), Rotation A (100%)'])
   })
 })
 
@@ -129,11 +153,11 @@ describe('resourceChecklist', () => {
       part({ path: '/bp', name: 'Blueprint', kind: 'blueprint' }),
       part({
         path: '/Chassis', name: 'Chassis', build: { credits: 15000, seconds: 43200, quantity: 1 },
-        recipe: [{ path: '/Rubedo', name: 'Rubedo', count: 400, source: null }, { path: '/Gallium', name: 'Gallium', count: 3, source: null }],
+        recipe: [{ path: '/Rubedo', name: 'Rubedo', image_url: null, count: 400, source: null }, { path: '/Gallium', name: 'Gallium', image_url: null, count: 3, source: null }],
       }),
       part({
         path: '/Systems', name: 'Systems', build: { credits: 15000, seconds: 43200, quantity: 1 },
-        recipe: [{ path: '/Rubedo', name: 'Rubedo', count: 100, source: null }, { path: '/Cell', name: 'Orokin Cell', count: 1, source: null }],
+        recipe: [{ path: '/Rubedo', name: 'Rubedo', image_url: null, count: 100, source: null }, { path: '/Cell', name: 'Orokin Cell', image_url: null, count: 1, source: null }],
       }),
       part({ path: '/Cell', name: 'Orokin Cell', kind: 'resource', count: 2 }),
     ],
@@ -178,8 +202,21 @@ describe('resourceChecklist', () => {
     expect(check.lines.find(line => line.name === 'Chassis')?.have).toBe(0)
     const withBlueprint = resourceChecklist({
       ...frame,
-      components: [part({ path: '/X/AshChassisComponent', name: 'Chassis', recipe: [{ path: '/Rubedo', name: 'Rubedo', count: 400, source: null }] })],
+      components: [part({ path: '/X/AshChassisComponent', name: 'Chassis', blueprint: '/X/AshChassisBlueprint', recipe: [{ path: '/Rubedo', name: 'Rubedo', image_url: null, count: 400, source: null }] })],
     }, new Map([['/X/AshChassisBlueprint', 1]]))
     expect(withBlueprint.lines.map(line => [line.name, line.need, line.have])).toEqual([['Chassis', 1, 1], ['Rubedo', 400, 0]])
+  })
+
+  it('does not ask for the resources of a part already in the foundry', () => {
+    const check = resourceChecklist({
+      ...frame,
+      components: [part({ path: '/ChassisComponent', name: 'Chassis', blueprint: '/ChassisBlueprint', recipe: [{ path: '/Rubedo', name: 'Rubedo', image_url: null, count: 400, source: null }] })],
+    }, new Map(), { '/ChassisBlueprint': 1 })
+    expect(check.lines.map(line => [line.name, line.need, line.have])).toEqual([['Chassis', 1, 1]])
+  })
+
+  it('counts a weapon part held as its own blueprint', () => {
+    const barrel = part({ path: '/Lotus/Types/Recipes/Weapons/WeaponParts/GunBarrel', name: 'Barrel', blueprint: '/Lotus/Types/Recipes/Weapons/WeaponParts/GunBarrelBlueprint' })
+    expect(resourceChecklist({ ...frame, components: [barrel] }, new Map([[barrel.blueprint!, 1]])).lines[0].have).toBe(1)
   })
 })

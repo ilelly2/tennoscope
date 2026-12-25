@@ -20,6 +20,10 @@ const MAX_INDEX_BYTES: u64 = 64 * 1024;
 pub struct PartRecipe {
     /// The path of what the recipe builds, as WFCD names the component.
     pub result: String,
+    /// The path of the blueprint itself, as an inventory holds it. Absent from recipes stored
+    /// before it was kept.
+    #[serde(default)]
+    pub blueprint: Option<String>,
     pub credits: u32,
     pub seconds: u32,
     pub quantity: u32,
@@ -52,6 +56,7 @@ impl PartRecipes {
         Ok(Self::from_recipes(export.recipes.into_iter().map(|raw| {
             PartRecipe {
                 result: raw.result_type,
+                blueprint: raw.unique_name,
                 credits: raw.build_price,
                 seconds: raw.build_time,
                 quantity: raw.num.max(1),
@@ -126,6 +131,8 @@ struct RawExport {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawRecipe {
+    #[serde(default)]
+    unique_name: Option<String>,
     result_type: String,
     #[serde(default)]
     build_price: u32,

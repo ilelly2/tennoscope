@@ -15,9 +15,27 @@ see the difference.
 ## [Unreleased]
 
 ### Added
+- **A Mastery page that says what to do next.** It lists every masterable item, with a picture, a
+  check or a cross for whether you own it, and the same for each material. "Quickest mastery for
+  you" ranks what gives points with the least work: items you own and have not finished, builds
+  waiting in the foundry, items you can build now, then those that lack only the blueprint. It
+  leaves out builds above your Mastery Rank and vaulted parts you do not hold.
+- **Steps for each item.** Its page walks from the blueprint through each part, the resources and
+  the build to ranking it up, ticks what is done and points at the next step. Add any item to
+  "My checklist" and it stays above the full list on the Mastery page with its next step.
+- **Mastery filters.** Mastered or not, owned or not, ready to build, only the blueprint missing,
+  normal or Prime, and by type: Warframes (in a normal and a Prime section), primary, secondary,
+  melee, companions, Archwing and vehicles. Mastered items are hidden until you ask for them.
+- **Where blueprints come from.** Guides name the Market with its price, the Dojo lab that
+  researches it, the quest, the vendor with the cost, or the syndicate and rank, for the item and
+  for each part that has its own blueprint. The list ships with the app, built by
+  `scripts/blueprint-sources.py` from Digital Extreme's public export.
+- **Back and forward.** Mouse buttons 4 and 5, Alt with the left and right arrows, or the two
+  buttons beside the page names move through the pages you opened, and return to where each one
+  was scrolled.
 - **How to get every item on the Mastery page.** Hover a card for a short summary: where the
-  blueprint comes from, what the foundry takes, and the build cost and time. Click it, or its
-  "How to get it" button, for the full guide: every part and resource with how many you hold,
+  blueprint comes from, what the foundry takes, and the build cost and time. Click it for the full
+  guide: every part and resource with how many you hold,
   where it is found (planets, Dojo research, vendors, fishing and mining), its best drop
   locations by chance, the Void Relics for Prime parts and whether they are vaulted, the recipe
   of crafted resources, and a link to the wiki.
@@ -38,6 +56,10 @@ see the difference.
   default key, and a bare letter, number or Space is refused, since it would fire in chat.
 
 ### Fixed
+- **A clan-lab blueprint is no longer listed as sold in the Market.** The item catalog gives a
+  price to both, so guides sent you to the Market for blueprints only the Dojo has.
+- **Weapon parts held as blueprints now count.** The resource check read them as missing.
+- **Dual Coda Torxica ranks to 40.** It was marked mastered at 30.
 - **Ducat Kiosk prices no longer vanish at 4K.** The reader finds the grid by its lines of text,
   and was calibrated on 1080p and 1440p screens. At 4K the letters are too thick for it, so the
   prices showed for a moment as the kiosk opened and then faded for the rest of the visit. A

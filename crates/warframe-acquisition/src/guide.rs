@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CatalogError, PartRecipes};
+use crate::{
+    CatalogError, PartRecipes, blueprint_sources,
+    catalog::{equipment_max_rank, item_image_url},
+};
 
 /// The most drop locations a line lists. The full count still travels as [`GuideDrops::total`].
 pub const GUIDE_DROP_LIMIT: usize = 8;
@@ -21,10 +24,21 @@ pub struct AcquisitionGuides {
 pub struct AcquisitionGuide {
     pub path: String,
     pub name: String,
+    pub image_url: Option<String>,
+    pub class: ItemClass,
+    pub prime: bool,
     /// The catalogue's one-line description of the item.
     pub about: Option<String>,
     pub mastery_rank: u32,
-    /// Credits the in-game Market asks for the blueprint, when it sells one.
+    /// The rank its mastery stops at: 30, or 40 for a Kuva, Tenet or Coda weapon.
+    pub max_rank: u32,
+    /// Mastery points each of its ranks earns.
+    pub rank_points: u32,
+    /// Where the blueprint, or the item itself, comes from besides drops: the Market, a Dojo lab,
+    /// a quest, a vendor. Empty when the table has nothing on it.
+    pub sources: Vec<String>,
+    /// Credits the in-game Market asks for the blueprint, when `sources` does not already say.
+    /// WFCD publishes this for Clan research too, where it is what a copy costs in the Dojo.
     pub blueprint_credits: Option<u32>,
     /// Platinum the in-game Market asks for the built item, when it sells one.
     pub platinum: Option<u32>,
@@ -35,6 +49,50 @@ pub struct AcquisitionGuide {
     /// A Prime whose relics have left the drop tables.
     pub vaulted: bool,
     pub wiki_url: Option<String>,
+}
+
+/// How the Mastery page groups equipment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemClass {
+    Frame,
+    Primary,
+    Secondary,
+    Melee,
+    /// Sentinels, pets and the weapons they carry.
+    Companion,
+    /// Archwings with their weapons, Necramechs, K-Drives and Amps.
+    Vehicle,
+}
+
+/// What the Mastery page needs of every item at once: a guide without its drop tables.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MasteryEntry {
+    pub path: String,
+    pub name: String,
+    pub image_url: Option<String>,
+    pub class: ItemClass,
+    pub prime: bool,
+    pub mastery_rank: u32,
+    pub max_rank: u32,
+    pub rank_points: u32,
+    pub vaulted: bool,
+    /// The first place to look for it, in a few words.
+    pub source: Option<String>,
+    pub build: Option<GuideBuild>,
+    pub components: Vec<MasteryPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MasteryPart {
+    pub path: String,
+    pub name: String,
+    pub image_url: Option<String>,
+    pub count: u32,
+    pub kind: GuidePartKind,
+    pub blueprint: Option<String>,
+    pub recipe: Vec<GuideRecipeLine>,
+    pub build: Option<GuideBuild>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -58,8 +116,13 @@ pub enum GuidePartKind {
 pub struct GuidePart {
     pub path: String,
     pub name: String,
+    pub image_url: Option<String>,
     pub count: u32,
     pub kind: GuidePartKind,
+    /// The path a part's own blueprint is held under, for a part the foundry builds.
+    pub blueprint: Option<String>,
+    /// Where a part's blueprint comes from besides drops: a Dojo lab, a quest, a vendor.
+    pub sources: Vec<String>,
     /// Where the catalogue says a resource is found: "Location: Mars and Uranus", "Blueprint sold
     /// by Old Man Suumbaat in Cetus on Earth.", "Source: Cut from Mortus Lungfish…".
     pub source: Option<String>,
@@ -75,6 +138,7 @@ pub struct GuidePart {
 pub struct GuideRecipeLine {
     pub path: String,
     pub name: String,
+    pub image_url: Option<String>,
     pub count: u32,
     pub source: Option<String>,
 }
@@ -131,6 +195,11 @@ impl AcquisitionGuides {
         self.items.get(id.split('#').next().unwrap_or(id))
     }
 
+    /// Every item, trimmed to what the Mastery page lists and filters by.
+    pub fn mastery_entries(&self) -> Vec<MasteryEntry> {
+        self.items.values().map(MasteryEntry::from).collect()
+    }
+
     /// The guide for an item by its display name, for tools that start from a name.
     pub fn find_by_name(&self, name: &str) -> Option<&AcquisitionGuide> {
         self.items.values().find(|guide| guide.name == name)
@@ -143,6 +212,77 @@ impl AcquisitionGuides {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+}
+
+impl From<&AcquisitionGuide> for MasteryEntry {
+    fn from(guide: &AcquisitionGuide) -> Self {
+        Self {
+            path: guide.path.clone(),
+            name: guide.name.clone(),
+            image_url: guide.image_url.clone(),
+            class: guide.class,
+            prime: guide.prime,
+            mastery_rank: guide.mastery_rank,
+            max_rank: guide.max_rank,
+            rank_points: guide.rank_points,
+            vaulted: guide.vaulted,
+            source: guide
+                .sources
+                .first()
+                .cloned()
+                .or_else(|| guide.blueprint_credits.map(|_| "In-game Market".to_owned())),
+            build: guide.build,
+            components: guide
+                .components
+                .iter()
+                .map(|part| MasteryPart {
+                    path: part.path.clone(),
+                    name: part.name.clone(),
+                    image_url: part.image_url.clone(),
+                    count: part.count,
+                    kind: part.kind,
+                    blueprint: part.blueprint.clone(),
+                    // The page counts what a part takes; what a resource can be crafted from is
+                    // the item's own guide to show.
+                    recipe: match part.kind {
+                        GuidePartKind::Part => part
+                            .recipe
+                            .iter()
+                            .map(|line| GuideRecipeLine {
+                                source: None,
+                                ..line.clone()
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                    build: part.build,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn class_of(item: &RawItem) -> ItemClass {
+    match (item.category.as_str(), item.product_category.as_str()) {
+        (_, "SentinelWeapons") | ("Sentinels" | "Pets", _) => ItemClass::Companion,
+        (_, "MechSuits" | "OperatorAmps") => ItemClass::Vehicle,
+        ("Warframes", _) => ItemClass::Frame,
+        ("Primary", _) => ItemClass::Primary,
+        ("Secondary", _) => ItemClass::Secondary,
+        ("Melee", _) => ItemClass::Melee,
+        _ if item.item_type == "Kitgun Component" => ItemClass::Secondary,
+        _ => ItemClass::Vehicle,
+    }
+}
+
+/// Mastery points one rank earns: 200 for a Warframe, companion, Archwing, Necramech or K-Drive,
+/// 100 for anything that is a weapon.
+fn rank_points(item: &RawItem) -> u32 {
+    let ridden_or_worn = matches!(
+        item.category.as_str(),
+        "Warframes" | "Archwing" | "Sentinels" | "Pets"
+    ) || item.item_type == "K-Drive Component";
+    if ridden_or_worn { 200 } else { 100 }
 }
 
 fn guide_for(
@@ -169,16 +309,25 @@ fn guide_for(
         .collect();
     components.sort_by_key(|part| kind_order(part.kind));
 
+    let sources = blueprint_sources::of(&item.unique_name).to_vec();
     AcquisitionGuide {
         path: item.unique_name.clone(),
         name: item.name.clone(),
+        image_url: item.image_name.as_deref().and_then(item_image_url),
+        class: class_of(item),
+        prime: item.name.ends_with(" Prime"),
         about: item
             .description
             .as_deref()
             .and_then(|text| paragraphs(text).next())
             .map(str::to_owned),
         mastery_rank: item.mastery_req.unwrap_or(0),
-        blueprint_credits: item.bp_cost.filter(|&credits| credits > 0),
+        max_rank: equipment_max_rank(&item.name, item.max_level_cap),
+        rank_points: rank_points(item),
+        blueprint_credits: item
+            .bp_cost
+            .filter(|&credits| credits > 0 && sources.is_empty()),
+        sources,
         platinum: item.market_cost.filter(|&platinum| platinum > 0),
         build: build_of(item.build_price, item.build_time, item.build_quantity),
         drops: drops_of(&item.drops).0,
@@ -220,12 +369,27 @@ fn part_for(
         _ => None,
     };
     let mut recipe = recipe_of(&component.components, by_path);
+    let mut blueprint = (kind == GuidePartKind::Part)
+        .then(|| component.unique_name.strip_suffix("Component"))
+        .flatten()
+        .map(|stem| format!("{stem}Blueprint"));
     let mut build = build_of(
         component.build_price,
         component.build_time,
         component.build_quantity,
     );
     // WFCD stops at a Warframe part; DE's export says what the part's blueprint takes.
+    if kind == GuidePartKind::Part
+        && let Some(found) = recipes.and_then(|recipes| recipes.get(&component.unique_name))
+    {
+        blueprint = Some(found.blueprint.clone().unwrap_or_else(|| {
+            let stem = &component.unique_name;
+            format!(
+                "{}Blueprint",
+                stem.strip_suffix("Component").unwrap_or(stem)
+            )
+        }));
+    }
     if kind == GuidePartKind::Part
         && recipe.is_empty()
         && let Some(found) = recipes.and_then(|recipes| recipes.get(&component.unique_name))
@@ -244,8 +408,18 @@ fn part_for(
     GuidePart {
         path: component.unique_name.clone(),
         name: component.name.clone(),
+        image_url: component
+            .image_name
+            .as_deref()
+            .or_else(|| own.and_then(|item| item.image_name.as_deref()))
+            .and_then(item_image_url),
         count,
         kind,
+        blueprint,
+        sources: match kind {
+            GuidePartKind::Part => blueprint_sources::of(&component.unique_name).to_vec(),
+            _ => Vec::new(),
+        },
         source,
         drops,
         relics,
@@ -292,6 +466,9 @@ fn recipe_line(
             .map(str::to_owned)
             .or_else(|| own.map(|item| item.name.clone()))
             .unwrap_or_else(|| path.rsplit('/').next().unwrap_or_default().to_owned()),
+        image_url: own
+            .and_then(|item| item.image_name.as_deref())
+            .and_then(item_image_url),
         count,
         source: own
             .and_then(|item| item.description.as_deref())
@@ -413,6 +590,16 @@ struct RawItem {
     unique_name: String,
     #[serde(default)]
     name: String,
+    #[serde(rename = "type", default)]
+    item_type: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    product_category: String,
+    #[serde(default)]
+    image_name: Option<String>,
+    #[serde(default)]
+    max_level_cap: Option<u32>,
     #[serde(default)]
     masterable: bool,
     #[serde(default)]
@@ -445,6 +632,8 @@ struct RawComponent {
     unique_name: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    image_name: Option<String>,
     #[serde(default)]
     item_count: Option<u32>,
     #[serde(default)]

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import './App.css'
 import {
   authorizeScreenCapture,
@@ -40,7 +40,7 @@ import { MetalMark } from './MetalMark'
 import { OrdersView } from './OrdersView'
 import { isListable, listedLabel, listedOrderFor } from './orders'
 import { SellForm, type SellHandler, type UpdateHandler } from './SellForm'
-import { atMaxRank, clampPage, collectionTotals, COLLECTION_PAGE_SIZE, hasEquipData, hasUnequippedCopy, isUnrankedUpgrade, masteryOrder, meetsMinPrice, MIN_PRICE_STEPS, pageCount, pageItems, pageNumbers, rankLabel, stackValue } from './collection'
+import { atMaxRank, clampPage, figure, collectionTotals, COLLECTION_PAGE_SIZE, hasEquipData, hasUnequippedCopy, isUnrankedUpgrade, masteryOrder, meetsMinPrice, MIN_PRICE_STEPS, pageCount, pageItems, rankLabel, stackValue } from './collection'
 import { MAX_PRICE_FLOOR, readPriceFloor, readShowDucats, writePriceFloor, writeShowDucats } from './settings'
 import { snapshotFreshness, stampReading } from './freshness'
 import { bootUpdateChecks } from './updateStore'
@@ -50,10 +50,17 @@ import { reportBlockVisible } from './reportable'
 import { hotkeyFromKey } from './hotkey'
 import { AccessSelector } from './AccessSelector'
 import { accessMode } from './access'
-import { GuideHoverCard, GuidePage } from './AcquisitionGuide'
+import { GuidePage } from './AcquisitionGuide'
 import { heldCounts } from './guide'
+import { MasteryPage } from './MasteryPage'
+import { DEFAULT_FILTERS, type Holdings } from './mastery'
+import { useMasteryList } from './masteryList'
+import { BandCell, EmptyState, Pagination } from './Register'
+import { useNavigation } from './useNavigation'
 
 type Page = 'collection' | 'mastery' | 'rewards' | 'orders' | 'diagnostics' | 'settings' | 'about'
+/** One stop in the back and forward history: a page, or one item's guide on the Mastery page. */
+interface Place { page: Page; item?: { id: string; name: string } }
 type Ownership = 'all' | 'owned' | 'mastered' | 'missing' | 'tradeable'
 type Sort = 'name-asc' | 'quantity-desc' | 'category-asc' | 'mastery-asc' | 'platinum-desc' | 'ducats-desc'
 
@@ -169,7 +176,10 @@ function App() {
   const [modeBusy, setModeBusy] = useState(false)
   const [modeError, setModeError] = useState<string | null>(null)
   const [view, setView] = useState<AppView | null>(null)
-  const [page, setPage] = useState<Page>('collection')
+  const navigation = useNavigation<Place>({ page: 'collection' })
+  const { page, item: guideFor } = navigation.place
+  const [masteryFilters, setMasteryFilters] = useState(DEFAULT_FILTERS)
+  const masteryList = useMasteryList()
   const [busy, setBusy] = useState(false)
   const [pricing, setPricing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -417,8 +427,15 @@ function App() {
       },
     )
 
+  const openGuide = (id: string, name: string) => navigation.go({ page: 'mastery', item: { id, name } })
+  const holdings = useMemo<Holdings | null>(() => view && {
+    held: heldCounts(view.collection.items),
+    mastered: new Set(view.collection.items.filter(item => item.mastered).map(item => item.id)),
+    account: view.mastery.account,
+  }, [view])
+
   function openPage(next: Page) {
-    setPage(next)
+    navigation.go({ page: next })
     if (next === 'orders') void ordersRefresh()
   }
 
@@ -467,6 +484,10 @@ function App() {
         <WindowControls/>
       </div>
       <div className="masthead-work">
+        <div className="history-keys" role="group" aria-label="History">
+          <button type="button" className="history-key" aria-label="Back" title="Back (mouse 4 or Alt+Left)" disabled={!navigation.canBack} onClick={navigation.back}>←</button>
+          <button type="button" className="history-key" aria-label="Forward" title="Forward (mouse 5 or Alt+Right)" disabled={!navigation.canForward} onClick={navigation.forward}>→</button>
+        </div>
         <nav className="hallmark-row" aria-label="Primary">
           {(['collection', 'mastery', 'rewards', 'orders', 'diagnostics', 'settings', 'about'] as const).map(item => <button
             key={item}
@@ -517,7 +538,9 @@ function App() {
             return !current
           })
         }} onSell={ordersSell} onUpdate={ordersUpdate} ordersBusy={ordersBusy}/>}
-        {page === 'mastery' && <MasteryPage view={view} onSell={ordersSell} onUpdate={ordersUpdate} ordersBusy={ordersBusy}/>}
+        {page === 'mastery' && holdings && (guideFor
+          ? <GuidePage id={guideFor.id} name={guideFor.name} holdings={holdings} list={masteryList} onBack={() => navigation.go({ page: 'mastery' })} onOpen={openGuide}/>
+          : <MasteryPage view={view} holdings={holdings} list={masteryList} filters={masteryFilters} onFilters={setMasteryFilters} onOpen={openGuide}/>)}
         {page === 'rewards' && <RewardPage view={view} effectiveMode={effectiveMode}/>}
         {page === 'orders' && <OrdersView
           account={view.market_account}
@@ -812,146 +835,7 @@ function CollectionPage({ view, effectiveMode, pricing, onPriceLive, priceFloor,
 }
 
 /** Struck figures are grouped: a five-digit total is read, not counted. */
-function figure(value: number): string {
-  return value.toLocaleString('en-US')
-}
-
-// The worth cell sits in a row of plain counts, where a bare number reads as one more count.
-// `aside` takes the slot the other cells put their note in, so four labels still strike one line
-// across the band: a second figure wedged between mark and label would drop this label alone.
-type MasterySort = 'arsenal-first' | 'name-asc' | 'category-asc'
-
-// What is held can be ranked tonight; what was never held is a hunt. The default order says so.
-const masterySortOptions: Array<{ value: MasterySort; label: string }> = [
-  { value: 'arsenal-first', label: 'In arsenal first' },
-  { value: 'name-asc', label: 'Name A–Z' },
-  { value: 'category-asc', label: 'Category' },
-]
-
-function MasteryPage({ view, onSell, onUpdate, ordersBusy }: { view: AppView; onSell: SellHandler; onUpdate: UpdateHandler; ordersBusy: boolean }) {
-  const [search, setSearch] = useState('')
-  const [category, setCategory] = useState<ItemCategory | 'all'>('all')
-  const [sort, setSort] = useState<MasterySort>('arsenal-first')
-  const [page, setPage] = useState(1)
-  const { available, items, totals } = view.mastery
-  const mastered = totals.reduce((sum, entry) => sum + entry.mastered, 0)
-  const total = totals.reduce((sum, entry) => sum + entry.total, 0)
-  const inArsenal = items.filter(item => item.quantity > 0).length
-  const filtered = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase()
-    return items
-      .filter(item => !query || item.name.toLocaleLowerCase().includes(query))
-      .filter(item => category === 'all' || item.category === category)
-      .toSorted((left, right) => sort === 'arsenal-first'
-        ? Number(right.quantity > 0) - Number(left.quantity > 0) || left.name.localeCompare(right.name)
-        : sort === 'category-asc'
-          ? left.category.localeCompare(right.category) || left.name.localeCompare(right.name)
-          : left.name.localeCompare(right.name))
-  }, [items, search, category, sort])
-  const totalPages = pageCount(filtered.length)
-  const currentPage = clampPage(page, filtered.length)
-  const visibleItems = pageItems(filtered, currentPage)
-  const firstResult = filtered.length ? (currentPage - 1) * COLLECTION_PAGE_SIZE + 1 : 0
-  const lastResult = Math.min(currentPage * COLLECTION_PAGE_SIZE, filtered.length)
-  useEffect(() => setPage(1), [search, category, sort])
-  useEffect(() => setPage(value => clampPage(value, filtered.length)), [filtered.length])
-  const [guideFor, setGuideFor] = useState<{ id: string; name: string } | null>(null)
-  const held = useMemo(() => heldCounts(view.collection.items), [view.collection.items])
-
-  if (guideFor) {
-    return <GuidePage
-      id={guideFor.id}
-      name={guideFor.name}
-      held={held}
-      onBack={() => setGuideFor(null)}
-      onOpen={(id, name) => setGuideFor({ id, name })}
-    />
-  }
-
-  return <section className="page" aria-labelledby="mastery-title">
-    <div className="mark-head">
-      <h1 id="mastery-title" className="mark">Mastery</h1>
-      <p className="prose">Every piece of masterable equipment this account has yet to master: rank what it holds, find what it has never held.</p>
-    </div>
-
-    {!available
-      ? <EmptyState title="Mastery needs an inventory read under Full access" detail="Refresh the inventory once under Full access. Companion and Overlay show the saved snapshot only."/>
-      : <>
-        <div className="assay-band">
-          <BandCell kind="items" value={items.length} label="Remaining" note="Equipment this account has never mastered"/>
-          <BandCell kind="mastered" value={mastered} label="Mastered" note={total ? `${Math.round(mastered / total * 100)}% of ${total} masterable items` : 'No masterable items'}/>
-          <BandCell kind="arsenal" value={inArsenal} label="In arsenal" note="Held and unranked: the quickest progress"/>
-          <BandCell kind="missing" value={items.length - inArsenal} label="Never held"/>
-        </div>
-
-        <div className="register">
-          <div className="register-controls">
-            <label className="search-slot">
-              <Mark name="search" className="punch-glyph"/>
-              <span className="sr-only">Search mastery</span>
-              <input type="search" aria-label="Search mastery" placeholder="Search canonical item names…" value={search} onChange={event => setSearch(event.target.value)}/>
-            </label>
-            <div className="sort-slot" role="group" aria-label="Sort mastery">
-              <span>Sort</span>
-              <div className="tally">
-                {masterySortOptions.map(option => <button
-                  type="button"
-                  key={option.value}
-                  aria-pressed={sort === option.value}
-                  onClick={() => setSort(option.value)}
-                >{option.label}</button>)}
-              </div>
-            </div>
-          </div>
-
-          {/* The category shields carry the progress: mastered over total, as the profile would. */}
-          <div className="shield-strip" role="group" aria-label="Mastery categories">
-            <button
-              type="button"
-              className="shield"
-              aria-label="All categories"
-              aria-pressed={category === 'all'}
-              onClick={() => setCategory('all')}
-            ><span className="shield-face"><b aria-hidden="true">✳</b>All categories</span></button>
-            {totals.map(entry => <button
-              type="button"
-              key={entry.category}
-              className="shield"
-              aria-label={`${categoryName[entry.category]} ${entry.mastered}/${entry.total}`}
-              aria-pressed={category === entry.category}
-              onClick={() => setCategory(entry.category)}
-            ><span className="shield-face"><b aria-hidden="true">{entry.mastered}/{entry.total}</b>{categoryName[entry.category]}</span></button>)}
-          </div>
-
-          <div className="register-bar">
-            <div className="provenance-row">
-              <div className="register-status">
-                <span className="register-line">{firstResult}–{lastResult} of {filtered.length}</span>
-              </div>
-            </div>
-          </div>
-
-          {filtered.length
-            ? <>
-              <ul className="collection-grid" aria-label="Mastery items">{visibleItems.map(item => <MasteryCard key={item.id} id={item.id} held={held}><CollectionEntry item={item} ownershipVerified showDucats={false} listedOrder={null} sellable={false} onSell={onSell} onUpdate={onUpdate} busy={ordersBusy} onGuide={() => setGuideFor({ id: item.id, name: item.name })}/></MasteryCard>)}</ul>
-              <Pagination current={currentPage} total={totalPages} onChange={setPage}/>
-            </>
-            : <EmptyState title="Nothing left in this view" detail={items.length ? 'Try another search or clear a filter.' : 'Every masterable item the catalog knows is mastered.'}/>}
-        </div>
-      </>}
-  </section>
-}
-
-function BandCell({ kind, value, unit, aside, label, note }: { kind: string; value: number; unit?: ReactNode; aside?: ReactNode; label: string; note?: string }) {
-  return <div className={`band-cell ${kind}`} data-summary={kind} data-testid={`band-${kind}`}>
-    <span className="band-figure">{figure(value)}{unit}</span>
-    <span className="band-label">{label}</span>
-    {aside && <span className="band-aside">{aside}</span>}
-    {note && <p className="band-note">{note}</p>}
-  </div>
-}
-
-function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sellable, onSell, onUpdate, busy, onGuide }: { item: CollectionItem; ownershipVerified: boolean; showDucats: boolean; listedOrder: MarketOrder | null; sellable: boolean; onSell: SellHandler; onUpdate: UpdateHandler; busy: boolean; onGuide?: () => void }) {
+function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sellable, onSell, onUpdate, busy }: { item: CollectionItem; ownershipVerified: boolean; showDucats: boolean; listedOrder: MarketOrder | null; sellable: boolean; onSell: SellHandler; onUpdate: UpdateHandler; busy: boolean }) {
   const missing = item.quantity === 0
   const [artFailed, setArtFailed] = useState(false)
   const [selling, setSelling] = useState(false)
@@ -964,7 +848,7 @@ function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sel
   // mean. A listing that covers part of the holding keeps the control, as an edit of the listing
   // that already stands. Raising the count is the only honest way to sell the remainder.
   const remaining = sellable && (!listedOrder || listedOrder.quantity < item.quantity)
-  return <article className={`entry cat-${item.category}`} aria-label={label} data-held={item.quantity > 0 ? 'true' : 'false'} onClick={onGuide}>
+  return <article className={`entry cat-${item.category}`} aria-label={label} data-held={item.quantity > 0 ? 'true' : 'false'}>
     <div className="entry-well">
       {item.image_url && !artFailed
         ? <img src={item.image_url} alt={item.name} loading="lazy" decoding="async" onError={() => setArtFailed(true)}/>
@@ -1013,36 +897,8 @@ function CollectionEntry({ item, ownershipVerified, showDucats, listedOrder, sel
       {remaining && (selling
         ? <SellForm item={item} listing={listedOrder ?? undefined} busy={busy} onSell={onSell} onUpdate={onUpdate} onDone={() => setSelling(false)}/>
         : <button type="button" className="stamp sell-open" disabled={busy} onClick={() => setSelling(true)}><span>{listedOrder ? 'Sell more' : 'Sell'}</span></button>)}
-      {onGuide && <button type="button" className="stamp guide-open" aria-label={`How to get ${item.name}`} onClick={event => { event.stopPropagation(); onGuide() }}><span>How to get it</span></button>}
     </div>
   </article>
-}
-
-/** A mastery card that shows how to get its item while hovered or focused. */
-function MasteryCard({ id, held, children }: { id: string; held: ReadonlyMap<string, number>; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const timer = useRef<number | undefined>(undefined)
-  // A short delay, so sweeping the pointer across the grid does not read every card it crosses.
-  const show = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(true), 250) }
-  const hide = () => { window.clearTimeout(timer.current); setOpen(false) }
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  return <li className={`guide-card${open ? ' guide-card-open' : ''}`} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
-    {children}
-    {open && <GuideHoverCard id={id} held={held}/>}
-  </li>
-}
-
-function Pagination({ current, total, onChange }: { current: number; total: number; onChange: (page: number) => void }) {
-  if (total <= 1) return null
-  const pages = pageNumbers(current, total)
-  return <nav className="pagination" aria-label="Collection pages">
-    <button type="button" disabled={current === 1} aria-label="Previous page" onClick={() => onChange(current - 1)}>←</button>
-    {pages.map((page, index) => <span key={page} className="page-slot">
-      {index > 0 && page - pages[index - 1] > 1 ? <i aria-hidden="true">…</i> : null}
-      <button type="button" className={page === current ? 'current' : ''} aria-current={page === current ? 'page' : undefined} aria-label={`Go to page ${page}`} onClick={() => onChange(page)}>{page}</button>
-    </span>)}
-    <button type="button" disabled={current === total} aria-label="Next page" onClick={() => onChange(current + 1)}>→</button>
-  </nav>
 }
 
 function RewardPage({ view, effectiveMode }: { view: AppView; effectiveMode: AccessMode }) {
@@ -1311,7 +1167,7 @@ function KioskHotkeySetting() {
   return <div className="setting">
     <div>
       <h3>Ducat Kiosk price hotkey</h3>
-      <p className="prose">At the Ducat Kiosk, press it to bring the prices up and read the grid again at once; press it again to hide them until your next visit. It works while Warframe has focus. There is no default key, so nothing you already use in game is taken.</p>
+      <p className="prose">At the Ducat Kiosk, press it while no prices show to read the grid again at once; press it while they show to hide them until your next visit. It works while Warframe has focus. There is no default key, so nothing you already use in game is taken.</p>
     </div>
     <div className="hotkey-row">
       <kbd className="hotkey-current">{hotkey ?? 'Not set'}</kbd>
@@ -1539,14 +1395,6 @@ function OverlayPreviewToggle({ prohibited, busy }: { prohibited: boolean; busy:
     ><span>{shown ? 'Hide reward overlay' : 'Preview reward overlay'}</span></button>
     {prohibited && <p id="overlay-prohibited" className="prohibition-note">Overlay or Full access is required because Companion does not create overlays.</p>}
     {!prohibited && blocked && <p id="overlay-blocked" className="band-note" role="status">The overlay is unavailable while access is changing. Try again once the new mode is effective.</p>}
-  </div>
-}
-
-function EmptyState({ title, detail }: { title: string; detail: string }) {
-  return <div className="empty-state">
-    <span className="void-mark" aria-hidden="true"/>
-    <h2>{title}</h2>
-    <p>{detail}</p>
   </div>
 }
 

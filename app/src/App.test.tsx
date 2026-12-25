@@ -8,7 +8,7 @@ const backend = vi.hoisted(() => ({
   refreshOrders: vi.fn(), removeOrder: vi.fn(), setOrderQuantity: vi.fn(),
   setMarketPresence: vi.fn(), createOrder: vi.fn(), updateOrder: vi.fn(),
   getVersionInfo: vi.fn(), updateCheck: vi.fn(), updateDownloadAndInstall: vi.fn(),
-  getPreferences: vi.fn(), setMasteryMarks: vi.fn(), setKioskHotkey: vi.fn(), getAcquisitionGuide: vi.fn(),
+  getPreferences: vi.fn(), setMasteryMarks: vi.fn(), setKioskHotkey: vi.fn(), getAcquisitionGuide: vi.fn(), getMasteryCatalog: vi.fn(),
 }))
 const overlay = vi.hoisted(() => ({
   showRewardOverlay: vi.fn(),
@@ -39,6 +39,7 @@ vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: vi.fn(() => 
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: vi.fn(() => Promise.resolve()) }))
 
 import App from './App'
+import { resetGuideCacheForTests } from './guideCache'
 import { resetUpdateStoreForTests } from './updateStore'
 import type { AppView, CollectionItem } from './backend'
 function deferred<T>() {
@@ -85,6 +86,7 @@ const view: AppView = {
       { category: 'companion', mastered: 0, total: 0 },
       { category: 'vehicle', mastered: 0, total: 0 },
     ],
+    account: { rank: null, credits: null, ranks: {}, building: {} },
   },
   reward: {
     cards: [
@@ -1140,45 +1142,73 @@ describe('MVP desktop interface', () => {
     expect(screen.getByRole('article', { name: 'Rhino' })).toHaveAttribute('data-held', 'true')
   })
 
-  it('opens the mastery tab with the checklist in arsenal-first order and the progress strip', async () => {
-    backend.getSetupStatus.mockResolvedValue({ setup_complete: true, access_mode: 'full', desktop_capture_action_available: false })
-    render(<App />)
-    await screen.findByRole('heading', { name: 'Your collection' })
-    await userEvent.click(screen.getByRole('button', { name: 'Mastery' }))
-    expect(screen.getByRole('heading', { name: 'Mastery' })).toBeInTheDocument()
-    const names = screen.getAllByRole('article')
-      .filter(node => node.closest('[aria-label="Mastery items"]'))
-      .map(node => node.getAttribute('aria-label'))
-    expect(names).toEqual(['Skana', 'Excalibur', 'Furis'])
-    expect(screen.getByText('2', { selector: '[data-summary="mastered"] *' })).toBeInTheDocument()
-    expect(screen.getByText('40% of 5 masterable items')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Weapon 2/4' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Frame 0/1' }))
-    expect(screen.queryByRole('article', { name: 'Skana' })).not.toBeInTheDocument()
-    expect(screen.getByRole('article', { name: 'Excalibur' })).toHaveAttribute('data-held', 'false')
-  })
-
-  it('opens the acquisition guide of a mastery item from its card and comes back', async () => {
-    backend.getSetupStatus.mockResolvedValue({ setup_complete: true, access_mode: 'full', desktop_capture_action_available: false })
-    backend.getAcquisitionGuide.mockResolvedValue({
-      path: 'excalibur', name: 'Excalibur', about: null, mastery_rank: 0, blueprint_credits: 25000, platinum: null,
-      build: null, drops: { top: [], total: 0 }, components: [], vaulted: false, wiki_url: null,
+  describe('mastery', () => {
+    const entry = { image_url: null, class: 'primary', prime: false, mastery_rank: 0, max_rank: 30, rank_points: 100, vaulted: false, source: null, build: null, components: [] }
+    beforeEach(() => {
+      resetGuideCacheForTests()
+      backend.getSetupStatus.mockResolvedValue({ setup_complete: true, access_mode: 'full', desktop_capture_action_available: false })
+      backend.getMasteryCatalog.mockResolvedValue([
+        { ...entry, path: 'rhino', name: 'Rhino', class: 'frame' },
+        { ...entry, path: 'excalibur', name: 'Excalibur', class: 'frame' },
+        { ...entry, path: 'furis', name: 'Furis', class: 'secondary' },
+      ])
+      backend.getAcquisitionGuide.mockResolvedValue({
+        path: 'excalibur', name: 'Excalibur', image_url: null, class: 'frame', prime: false, about: null, mastery_rank: 0, max_rank: 30, rank_points: 200,
+        sources: [], blueprint_credits: 25000, platinum: null, build: null, drops: { top: [], total: 0 }, components: [], vaulted: false, wiki_url: null,
+      })
     })
-    render(<App />)
-    await screen.findByRole('heading', { name: 'Your collection' })
-    await userEvent.click(screen.getByRole('button', { name: 'Mastery' }))
-    await userEvent.click(screen.getByRole('button', { name: 'How to get Excalibur' }))
-    expect(await screen.findByRole('heading', { name: 'Excalibur' })).toBeInTheDocument()
-    expect(await screen.findByText('Market: 25,000 credits')).toBeInTheDocument()
-    expect(backend.getAcquisitionGuide).toHaveBeenCalledWith('excalibur')
-    expect(screen.queryByRole('list', { name: 'Mastery items' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Back to Mastery' }))
-    expect(screen.getByRole('list', { name: 'Mastery items' })).toBeInTheDocument()
+    async function openExcalibur() {
+      render(<App />)
+      await screen.findByRole('heading', { name: 'Your collection' })
+      await userEvent.click(screen.getByRole('button', { name: 'Mastery' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Open Excalibur' }))
+      expect(await screen.findByRole('heading', { name: 'Excalibur' })).toBeInTheDocument()
+    }
+
+    it('takes what is mastered from the collection', async () => {
+      render(<App />)
+      await screen.findByRole('heading', { name: 'Your collection' })
+      await userEvent.click(screen.getByRole('button', { name: 'Mastery' }))
+      const list = await screen.findByRole('list', { name: 'Mastery items' })
+      expect(within(list).getAllByRole('article').map(node => node.getAttribute('aria-label'))).toEqual(['Excalibur', 'Furis'])
+      expect(screen.getByTestId('band-mastered')).toHaveTextContent('33% of 3 items')
+    })
+
+    it('opens an item from its card and comes back', async () => {
+      await openExcalibur()
+      expect(screen.getAllByText('Market: 25,000 credits').length).toBeGreaterThan(0)
+      expect(backend.getAcquisitionGuide).toHaveBeenCalledWith('excalibur')
+      expect(screen.queryByRole('list', { name: 'Mastery items' })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Back to Mastery' }))
+      expect(await screen.findByRole('list', { name: 'Mastery items' })).toBeInTheDocument()
+    })
+
+    it('goes back and forward across pages with the side buttons of the mouse', async () => {
+      await openExcalibur()
+      fireEvent.mouseUp(window, { button: 3 })
+      expect(await screen.findByRole('heading', { name: 'Mastery' })).toBeInTheDocument()
+      fireEvent.mouseUp(window, { button: 3 })
+      expect(await screen.findByRole('heading', { name: 'Your collection' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled()
+      fireEvent.mouseUp(window, { button: 4 })
+      await userEvent.click(screen.getByRole('button', { name: 'Forward' }))
+      expect(await screen.findByRole('heading', { name: 'Excalibur' })).toBeInTheDocument()
+    })
+
+    it('keeps the filters when coming back from an item', async () => {
+      render(<App />)
+      await screen.findByRole('heading', { name: 'Your collection' })
+      await userEvent.click(screen.getByRole('button', { name: 'Mastery' }))
+      await userEvent.type(await screen.findByRole('searchbox', { name: 'Search mastery' }), 'exc')
+      await userEvent.click(screen.getByRole('button', { name: 'Open Excalibur' }))
+      fireEvent.mouseUp(window, { button: 3 })
+      expect(await screen.findByRole('searchbox', { name: 'Search mastery' })).toHaveValue('exc')
+    })
   })
 
   it('the mastery page says what it needs when the backend has no checklist', async () => {
     backend.getSetupStatus.mockResolvedValue({ setup_complete: true, access_mode: 'overlay', desktop_capture_action_available: false })
-    backend.getView.mockResolvedValue({ ...view, mastery: { available: false, items: [], totals: [] } })
+    backend.getView.mockResolvedValue({ ...view, mastery: { ...view.mastery, available: false, items: [], totals: [] } })
     render(<App />)
     await screen.findByRole('heading', { name: 'Saved snapshot' })
     await userEvent.click(screen.getByRole('button', { name: 'Mastery' }))

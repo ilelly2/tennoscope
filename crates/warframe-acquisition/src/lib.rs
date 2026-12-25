@@ -6,6 +6,7 @@ use warframe_domain::InventorySnapshot;
 use zeroize::Zeroizing;
 
 mod authorization;
+mod blueprint_sources;
 mod catalog;
 mod catalog_cache;
 mod collection_prices;
@@ -26,7 +27,8 @@ mod windows_proc;
 pub use authorization::AuthorizationScanner;
 pub use catalog::{
     CatalogError, CatalogIndex, CatalogMetadata, ComponentKind, DucatTable, Recipe,
-    RecipeComponent, RewardCatalogEntry, holding_matches_reward, reward_name_matches,
+    RecipeComponent, RewardCatalogEntry, holding_matches_reward, item_image_url,
+    reward_name_matches,
 };
 pub use catalog_cache::{
     CatalogCache, CatalogCacheError, CatalogFetch, CatalogLoad, CatalogLoadSource, CatalogSource,
@@ -42,7 +44,7 @@ pub use collection_prices::{
 };
 pub use guide::{
     AcquisitionGuide, AcquisitionGuides, GUIDE_DROP_LIMIT, GuideBuild, GuideDrop, GuideDrops,
-    GuidePart, GuidePartKind, GuideRecipeLine,
+    GuidePart, GuidePartKind, GuideRecipeLine, ItemClass, MasteryEntry, MasteryPart,
 };
 pub use inventory::{
     INVENTORY_ENDPOINT, InventoryHttpTransport, InventoryJsonDecoder, MAX_INVENTORY_RESPONSE_BYTES,

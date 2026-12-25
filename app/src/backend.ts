@@ -8,7 +8,16 @@ export interface CollectionItem { id: string; name: string; category: ItemCatego
 /** Mastered and total for one equipment category, counted as the game's profile counts: an item mastered and since sold is still mastered. */
 export interface MasteryCategoryTotal { category: ItemCategory; mastered: number; total: number }
 /** What is left to master. `available` is false until an inventory has been read under Full access and the catalog has loaded. */
-export interface MasteryChecklist { available: boolean; items: CollectionItem[]; totals: MasteryCategoryTotal[] }
+export interface MasteryChecklist { available: boolean; items: CollectionItem[]; totals: MasteryCategoryTotal[]; account: MasteryAccount }
+/** What this run's inventory read says about the account; empty until one has succeeded. */
+export interface MasteryAccount {
+  rank: number | null
+  credits: number | null
+  /** Ranks earned so far on unmastered equipment, by catalog path. */
+  ranks: Record<string, number>
+  /** Builds waiting in the foundry, by blueprint path. */
+  building: Record<string, number>
+}
 /** How far the live pricing pass the player asked for has got. */
 export interface PricingProgress { done: number; total: number }
 export interface RewardCard { name: string; platinum: number; ducats: number; owned: number; mastery?: MasteryMark; confidence: number }
@@ -151,8 +160,15 @@ export const updateDownloadAndInstall = (feed: string, expectedVersion: string) 
 export interface AcquisitionGuide {
   path: string
   name: string
+  image_url: string | null
+  class: ItemClass
+  prime: boolean
   about: string | null
   mastery_rank: number
+  max_rank: number
+  rank_points: number
+  /** Where the blueprint comes from besides drops: the Market, a Dojo lab, a quest, a vendor. */
+  sources: string[]
   blueprint_credits: number | null
   platinum: number | null
   build: GuideBuild | null
@@ -166,16 +182,30 @@ export type GuidePartKind = 'blueprint' | 'part' | 'resource' | 'ingredient'
 export interface GuidePart {
   path: string
   name: string
+  image_url: string | null
   count: number
   kind: GuidePartKind
+  /** The path the part's own blueprint is held under, for a part the foundry builds. */
+  blueprint: string | null
+  sources: string[]
   source: string | null
   drops: GuideDrops
   relics: boolean
   recipe: GuideRecipeLine[]
   build: GuideBuild | null
 }
-export interface GuideRecipeLine { path: string; name: string; count: number; source: string | null }
+export interface GuideRecipeLine { path: string; name: string; image_url: string | null; count: number; source: string | null }
 export interface GuideDrops { top: GuideDrop[]; total: number }
 /** `chance` is a percent; null where the table gives no usable number (relics, some enemies). */
 export interface GuideDrop { location: string; chance: number | null; rarity: string | null }
 export const getAcquisitionGuide = (id: string) => invoke<AcquisitionGuide | null>('get_acquisition_guide', { id })
+
+export type ItemClass = 'frame' | 'primary' | 'secondary' | 'melee' | 'companion' | 'vehicle'
+/** One masterable item as the Mastery page lists it: its guide without the drop tables. */
+export interface MasteryEntry extends Pick<AcquisitionGuide, 'path' | 'name' | 'image_url' | 'class' | 'prime' | 'mastery_rank' | 'max_rank' | 'rank_points' | 'vaulted' | 'build'> {
+  /** The first place to look for it. */
+  source: string | null
+  components: MasteryPart[]
+}
+export type MasteryPart = Pick<GuidePart, 'path' | 'name' | 'image_url' | 'count' | 'kind' | 'blueprint' | 'recipe' | 'build'>
+export const getMasteryCatalog = () => invoke<MasteryEntry[]>('get_mastery_catalog')
