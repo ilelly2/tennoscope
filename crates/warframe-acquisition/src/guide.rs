@@ -214,6 +214,29 @@ impl AcquisitionGuides {
     }
 }
 
+impl AcquisitionGuide {
+    /// The likeliest place the blueprint drops, or the item itself where it drops built.
+    fn first_drop(&self) -> Option<String> {
+        let blueprint = self
+            .components
+            .iter()
+            .find(|part| part.kind == GuidePartKind::Blueprint && !part.drops.top.is_empty());
+        if blueprint.is_some_and(|part| part.relics) {
+            return Some("Void Relics".to_owned());
+        }
+        let drop = blueprint
+            .map_or(&self.drops, |part| &part.drops)
+            .top
+            .first()?;
+        // The tables list a vendor's stock too, as a certain drop from "Vendor (Seller), Rank".
+        let vendor = drop.chance.is_some_and(|chance| chance >= 100.0)
+            && !drop.location.contains('/')
+            && drop.location.contains(',');
+        let how = if vendor { "Sold by" } else { "Drops:" };
+        Some(format!("{how} {}", drop.location))
+    }
+}
+
 impl From<&AcquisitionGuide> for MasteryEntry {
     fn from(guide: &AcquisitionGuide) -> Self {
         Self {
@@ -230,7 +253,8 @@ impl From<&AcquisitionGuide> for MasteryEntry {
                 .sources
                 .first()
                 .cloned()
-                .or_else(|| guide.blueprint_credits.map(|_| "In-game Market".to_owned())),
+                .or_else(|| guide.blueprint_credits.map(|_| "In-game Market".to_owned()))
+                .or_else(|| guide.first_drop()),
             build: guide.build,
             components: guide
                 .components

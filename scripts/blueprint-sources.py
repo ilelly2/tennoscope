@@ -222,6 +222,9 @@ for item in catalog:
     lines = lines_for(item["uniqueName"]) or BY_HAND.get(item["name"], [])
     if item["uniqueName"] in carried:
         lines = [carried[item["uniqueName"]], *lines]
+    # The guide shows drops by itself, and one that lasts beats a shop that has closed.
+    if any(c.get("drops") for c in item.get("components", []) if c["name"] == "Blueprint"):
+        lines = [line for line in lines if line != EVENT_SHOP]
     if lines:
         table[item["uniqueName"]] = lines
     elif not item.get("drops") and not any(c.get("drops") for c in item.get("components", [])):

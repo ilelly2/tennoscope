@@ -154,6 +154,45 @@ fn a_market_frame_guide_carries_its_costs_build_and_dropped_parts() {
     assert_eq!(chassis.drops.total, 2);
 }
 
+/// The page's list has room for one source, and a blueprint that only drops has one too.
+#[test]
+fn a_listed_item_names_its_blueprint_drop_when_no_shop_or_lab_is_known() {
+    let first_source = |drops: &str| {
+        let catalog = format!(
+            r#"[{{"uniqueName":"/Lotus/Weapons/Test/Gun","name":"Test Gun","category":"Primary","masterable":true,
+                "components":[{{"uniqueName":"/Lotus/Types/Recipes/Weapons/TestGunBlueprint","name":"Blueprint","itemCount":1,"drops":[{drops}]}}]}}]"#
+        );
+        AcquisitionGuides::from_wfcd_json(catalog.as_bytes())
+            .unwrap()
+            .mastery_entries()
+            .remove(0)
+            .source
+    };
+    assert_eq!(
+        first_source(
+            r#"{"chance":4,"location":"Mars/Olympus, Rotation C","rarity":"Rare","type":"Test Gun Blueprint"},
+               {"chance":9,"location":"Venus/Fossa (Assassination)","rarity":"Rare","type":"Test Gun Blueprint"}"#
+        )
+        .as_deref(),
+        Some("Drops: Venus/Fossa (Assassination)")
+    );
+    assert_eq!(
+        first_source(
+            r#"{"chance":100,"location":"Vox Solaris, Hand","rarity":"Common","type":"Test Gun Blueprint"}"#
+        )
+        .as_deref(),
+        Some("Sold by Vox Solaris, Hand")
+    );
+    assert_eq!(
+        first_source(
+            r#"{"chance":2,"location":"Lith G1 Relic","rarity":"Rare","type":"Test Gun Blueprint"}"#
+        )
+        .as_deref(),
+        Some("Void Relics")
+    );
+    assert_eq!(first_source(""), None);
+}
+
 #[test]
 fn a_resource_says_where_it_is_found_from_its_own_catalog_record() {
     let guides = guides();
