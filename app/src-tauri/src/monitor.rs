@@ -1870,8 +1870,7 @@ fn fit_kiosk_capture(frame: &mut image::DynamicImage) {
     if height <= KIOSK_CAPTURE_MAX_HEIGHT {
         return;
     }
-    let scaled =
-        u64::from(width) * u64::from(KIOSK_CAPTURE_MAX_HEIGHT) + u64::from(height) / 2;
+    let scaled = u64::from(width) * u64::from(KIOSK_CAPTURE_MAX_HEIGHT) + u64::from(height) / 2;
     let width = (scaled / u64::from(height)) as u32;
     *frame = frame.thumbnail_exact(width.max(1), KIOSK_CAPTURE_MAX_HEIGHT);
 }
@@ -2248,8 +2247,7 @@ where
             // A whole-pitch correction answers which band the fold named, and that is a new
             // question once the grid has moved: carried over, it hides the pane's last row.
             if phase_correction != 0 && (dy - corrected_at).abs() > pitch / 8 {
-                phase_correction -=
-                    pitch * (phase_correction as f32 / pitch as f32).round() as i32;
+                phase_correction -= pitch * (phase_correction as f32 / pitch as f32).round() as i32;
             }
             // The fold answers a phase, and a live pane can make that answer wrong in two
             // different ways. A sparse pane (few populated rows after sales, a hover card
@@ -3153,8 +3151,7 @@ mod tests {
                 env!("CARGO_MANIFEST_DIR")
             ))
             .expect("kiosk fixture");
-            let mut frame =
-                native.resize_exact(3840, 2160, image::imageops::FilterType::Lanczos3);
+            let mut frame = native.resize_exact(3840, 2160, image::imageops::FilterType::Lanczos3);
             let locate = |frame: &image::DynamicImage| {
                 let (profile, top) = kiosk_strip(frame);
                 let at = kiosk_geometry::label_anchors(profile.len());
@@ -3180,7 +3177,10 @@ mod tests {
     fn a_page_whose_labels_do_not_stand_out_is_read_anyway() {
         let page = || {
             Ok(KioskRead {
-                cells: vec![scripted_cell("Lex Prime Barrel"), scripted_cell("Braton Prime Stock")],
+                cells: vec![
+                    scripted_cell("Lex Prime Barrel"),
+                    scripted_cell("Braton Prime Stock"),
+                ],
                 basket: vec![],
             })
         };
@@ -3195,8 +3195,7 @@ mod tests {
             ),
             None
         );
-        let source = ScriptedKiosk::new(vec![page()])
-            .with_profiles(vec![Some(drowned_strip()); 6]);
+        let source = ScriptedKiosk::new(vec![page()]).with_profiles(vec![Some(drowned_strip()); 6]);
         let (_, _, published) = run_poller(source);
         let published = published.lock().expect("published");
         assert_eq!(published[0].cells.len(), 2);

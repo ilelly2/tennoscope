@@ -199,7 +199,11 @@ mod tests {
         toggle.looked(false);
         toggle.looked(true);
         toggle.looked(false);
-        assert_eq!(toggle.press(true), Press::Hide, "a stray miss fades nothing");
+        assert_eq!(
+            toggle.press(true),
+            Press::Hide,
+            "a stray miss fades nothing"
+        );
         toggle.press(true);
         for _ in 0..3 {
             toggle.looked(false);

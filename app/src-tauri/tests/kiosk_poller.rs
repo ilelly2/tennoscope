@@ -250,12 +250,15 @@ fn one_bad_frame_keeps_the_last_view() {
 }
 
 /// Presence is EE.log's answer, not the reader's. A pane with no labels in it -- an
-/// animation, a filter that matched nothing, a torn capture -- is a look the poller skips,
-/// and the session goes on. (Reading this as a close tore the overlay down mid-session all
-/// through 2026-08-23.)
+/// animation, a filter that matched nothing, a torn capture -- is a look the poller skips
+/// once its text has read as nothing too, and the session goes on. (Reading this as a close
+/// tore the overlay down mid-session all through 2026-08-23.)
 #[test]
 fn an_unreadable_pane_is_a_skipped_look_not_a_close() {
-    let outcome = run_with_strips(vec![(false, read(18, 3))], vec![bare_strip(); 20]);
+    // A lone half-read name is what OCR makes of card art, and the basket is another part of
+    // the screen: neither says the grid is there.
+    let frames = (0..20).map(|look| (false, read(look % 2, 3))).collect();
+    let outcome = run_with_strips(frames, vec![bare_strip(); 20]);
     assert!(!outcome.gone);
     assert!(
         outcome.totals.is_empty(),
@@ -266,6 +269,16 @@ fn an_unreadable_pane_is_a_skipped_look_not_a_close() {
         "blind displacement fades stale chips instead of reporting stillness: {:?}",
         outcome.scrolls
     );
+}
+
+/// Label rows that do not stand out are a busy page as often as an empty one, so the names have
+/// the last word: a page that reads well is published. (Skipping it left the prices off for a
+/// whole visit at 4K.)
+#[test]
+fn a_page_without_clear_label_rows_publishes_when_its_names_read() {
+    let outcome = run_with_strips(vec![(false, read(18, 3))], vec![bare_strip(); 20]);
+    assert_eq!(outcome.totals, vec![21]);
+    assert!(!outcome.gone);
 }
 
 /// An empty basket is a normal state (the player has not picked anything yet) and must publish:
